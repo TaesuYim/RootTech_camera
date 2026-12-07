@@ -1,0 +1,24 @@
+# 레포에 넣지 않는 원본 자료 (Windows 원본 폴더에만 있음)
+_local/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# 실행 중 생기는 파일
+logs/
+*.log
+captures/
+
+# 장비별 설정 (예시 파일만 커밋)
+config/*.local.yaml
+
+# 편집기·OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,33 @@
+# RootTech_camera
+
+화장품 용기 비전 측정 프로그램. 카메라와 면조명(백라이트) 사이에 놓은 용기의 외경·높이·형상을 측정해 충진기 PLC로 보낸다.
+
+- 실행 환경: Ubuntu 24.04, ASUS NUC14MNK35, 10.1" 터치 모니터
+- 개발 언어: Python 3.12 + PySide6
+- 장비: Hikrobot MV-CS050-10UM 카메라, 선시스템 DFL-300X200 면조명 + DPS-0212 컨트롤러(RS-232), LS XGB PLC(Modbus TCP)
+
+## 상태
+
+문서와 개발 환경 설정 단계다. 코드는 아직 없다.
+
+## 시작하기
+
+```bash
+git clone https://github.com/TaesuYim/RootTech_camera.git
+cd RootTech_camera
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+```
+
+카메라 SDK, 시리얼 권한, USB 설정은 [`docs/개발환경_설정.md`](docs/개발환경_설정.md)를 따른다.
+
+## 문서
+
+| 문서 | 내용 |
+|---|---|
+| [`docs/프로젝트_분석.md`](docs/프로젝트_분석.md) | 구성, 광학 계산, PLC 맵, 최종 목표, 미결 사항 |
+| [`docs/조명컨트롤러_통신정리.md`](docs/조명컨트롤러_통신정리.md) | 조명 컨트롤러 RS-232 명령과 시험 순서 |
+| [`docs/개발환경_설정.md`](docs/개발환경_설정.md) | Ubuntu 24.04 설정 |
+| [`docs/재료목록.md`](docs/재료목록.md) | 하드웨어 목록 |
+| [`reference/README.md`](reference/README.md) | 제조사 자료 목록 |
+| [`CLAUDE.md`](CLAUDE.md) | Claude Code 작업 안내 |
