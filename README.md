@@ -28,6 +28,9 @@ pip install -r requirements-dev.txt
 | [`docs/프로젝트_분석.md`](docs/프로젝트_분석.md) | 구성, 광학 계산, PLC 맵, 최종 목표, 미결 사항 |
 | [`docs/조명컨트롤러_통신정리.md`](docs/조명컨트롤러_통신정리.md) | 조명 컨트롤러 RS-232 명령과 시험 순서 |
 | [`docs/개발환경_설정.md`](docs/개발환경_설정.md) | Ubuntu 24.04 설정 |
+| [`docs/UI_설계.md`](docs/UI_설계.md) | 화면 설계 |
+| [`docs/PLC_시뮬레이터_사양.md`](docs/PLC_시뮬레이터_사양.md) | 모의 PLC 사양 |
+| [`docs/보정_지그_설계.md`](docs/보정_지그_설계.md) | 광학 배치, 보정 방법, 지그 |
 | [`docs/재료목록.md`](docs/재료목록.md) | 하드웨어 목록 |
 | [`reference/README.md`](reference/README.md) | 제조사 자료 목록 |
 | [`CLAUDE.md`](CLAUDE.md) | Claude Code 작업 안내 |
