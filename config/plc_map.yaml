@@ -1,0 +1,39 @@
+# 충진기 PLC 주소 맵 (비전 프로그램과 PLC 시뮬레이터가 같이 읽는다)
+# docs/PLC_시뮬레이터_사양.md 3장
+#
+# assumed: true        주소 자체가 업체 확인 전 가정값
+# assumed_scale: true  주소는 업체 맵에 있지만 배율·부호·워드 순서가 가정값
+#   - 시뮬레이터에서는 둘 다 쓴다.
+#   - 비전 프로그램은 실제 PLC(plc.mode: real)에 연결됐을 때 둘 다 쓰지 않는다.
+#     업체 답을 받아 이 파일을 고치고 가정 표시를 지우면 그때부터 쓴다.
+#   - 실제 PLC에서 assumed 항목은 읽지도 않는다 (값이 의미 없으므로).
+
+conversion:
+  table: holding          # 보유 레지스터 (FC03 읽기, FC16 쓰기)
+  d_offset: 0             # 레지스터 번호 = D번호 - d_offset (가정. XG5000 Modbus 워드 영역 시작 주소)
+  word_order: low_first   # DOUBLE WORD의 하위 워드가 앞 주소 (가정. low_first / high_first)
+  signed: true            # 부호 있는 정수 (가정)
+  unit_id: 1              # 국번 (가정)
+
+items:
+  # 피스톤 (충진 서보): 흡입량과 3단계 토출. 업체 맵에 있음. 읽기만
+  - {key: fill_down_pos,   label: 충진 하강 위치(흡입량), addr: D2000, type: dword, scale: 1, unit: raw}
+  - {key: fill_down_speed, label: 충진 하강 속도,         addr: D2002, type: dword, scale: 1, unit: raw}
+  - {key: rise1_pos,       label: 1차 상승 위치,          addr: D2004, type: dword, scale: 1, unit: raw}
+  - {key: rise1_speed,     label: 1차 상승 속도,          addr: D2006, type: dword, scale: 1, unit: raw}
+  - {key: rise2_pos,       label: 2차 상승 위치,          addr: D2008, type: dword, scale: 1, unit: raw}
+  - {key: rise2_speed,     label: 2차 상승 속도,          addr: D2010, type: dword, scale: 1, unit: raw}
+  - {key: rise3_speed,     label: 3차 상승 속도,          addr: D2012, type: dword, scale: 1, unit: raw}
+  # 용기 가이드: 업체 맵에 있음 (배율만 가정)
+  - {key: container_od, label: 용기 직경(가이드 높이),  addr: D2100, type: dword, scale: 10, unit: mm, dir: to_plc,   assumed_scale: true}
+  - {key: guide_pos,    label: 용기 가이드 현재 위치,  addr: D2110, type: dword, scale: 10, unit: mm, dir: from_plc, assumed_scale: true}
+  # 아래는 업체에 요청한 항목의 자리만 잡아 둔 것 (주소 자체가 가정)
+  - {key: model_no,           label: 현재 제품 No.(1~100),        addr: D2120, type: word,  scale: 1,  unit: "",  dir: from_plc, assumed: true}
+  - {key: guide_auto,         label: 용기 사이즈 자동선택(1=자동), addr: D2130, type: word,  scale: 1,  unit: "",  dir: from_plc, assumed: true}
+  - {key: nozzle_wait_pos,    label: 노즐 대기위치,               addr: D2200, type: dword, scale: 10, unit: mm,  dir: to_plc,   assumed: true}
+  - {key: nozzle_wait_speed,  label: 노즐 대기위치 속도,          addr: D2202, type: dword, scale: 1,  unit: raw, dir: to_plc,   assumed: true}
+  - {key: nozzle_start_pos,   label: 노즐 충진 시작위치,          addr: D2204, type: dword, scale: 10, unit: mm,  dir: to_plc,   assumed: true}
+  - {key: nozzle_start_speed, label: 노즐 충진 시작위치 속도,     addr: D2206, type: dword, scale: 1,  unit: raw, dir: to_plc,   assumed: true}
+  - {key: nozzle_end_pos,     label: 노즐 충진 완료위치,          addr: D2208, type: dword, scale: 10, unit: mm,  dir: to_plc,   assumed: true}
+  - {key: nozzle_end_speed,   label: 노즐 충진 완료위치 속도,     addr: D2210, type: dword, scale: 1,  unit: raw, dir: to_plc,   assumed: true}
+  - {key: nozzle_cur_pos,     label: 노즐 서보 현재위치,          addr: D2220, type: dword, scale: 10, unit: mm,  dir: from_plc, assumed: true}

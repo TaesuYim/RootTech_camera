@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "roottech"
+version = "0.1.0"
+description = "화장품 용기 비전 측정 (실루엣 → 충진기 PLC)"
+requires-python = ">=3.12"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "hardware: 실제 장비가 필요한 테스트 (기본 실행에서 빠짐. pytest -m hardware 로 실행)",
+]
+addopts = "-m 'not hardware'"
+qt_api = "pyside6"

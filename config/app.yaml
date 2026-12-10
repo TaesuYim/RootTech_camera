@@ -1,0 +1,65 @@
+# 비전 프로그램 기본 설정
+# 이 PC에만 해당하는 값은 config/app.local.yaml 에 같은 구조로 적는다 (git에 넣지 않음).
+# 설정 화면에서 바꾼 값도 app.local.yaml 에 저장된다.
+
+data_dir: ~/roottech_data        # 품목, 보정, 이력, 이미지, 로그
+
+ui:
+  width: 1280                    # 터치 모니터 해상도 가정 (실물 확인 전)
+  height: 800
+  fullscreen: false              # --fullscreen 옵션으로도 켤 수 있다
+  lock_timeout_s: 300            # 관리자 잠금 해제 후 조작이 없으면 다시 잠그는 시간
+
+camera:
+  kind: sim                      # sim: 가짜 용기 영상 / mvs: Hikrobot MVS SDK
+  serial: ""                     # mvs: 비우면 첫 번째 카메라
+  mvs_lib_dir: /opt/MVS/lib      # MVCAM_COMMON_RUNENV
+  mvs_import_dir: /opt/MVS/Samples/64/Python/MvImport
+  exposure_us: 10000
+  gain_db: 0.0
+  rotate: 90                     # 영상 회전(도, 시계 방향). 카메라를 세로로 설치하므로 90 또는 270
+  preview_fps: 4
+  grab_timeout_ms: 1000
+
+light:
+  kind: mock                     # mock: 가짜 컨트롤러 / dps: 실제 DPS-0212
+  port: /dev/serial/by-id/usb-FTDI_USB_Serial_Converter_FTCHMP8Q-if00-port0
+  baud: 19200
+  channel: "1"                   # 이 컨트롤러는 채널 1만 설정된다
+  level: 150                     # 기본 밝기 (품목에 밝기가 있으면 품목 값)
+  level_limit: 204               # 최대 255의 80 %. 이보다 큰 값은 보내지 않는다
+  cmd_gap_s: 0.03                # 명령 사이 간격 (20 ms 이상)
+  reply_timeout_s: 0.3
+  settle_s: 0.1                  # 밝기를 바꾼 뒤 촬영까지 기다리는 시간
+
+plc:
+  mode: sim                      # sim: 시뮬레이터 / real: 실제 충진기 PLC
+  host: 127.0.0.1
+  port: 5020                     # 시뮬레이터 5020, 실제 PLC 502
+  map: config/plc_map.yaml       # 레포 기준 상대 경로 또는 절대 경로
+  timeout_s: 1.0
+  poll_s: 0.5                    # 가이드 현재 위치 등을 읽는 주기
+  reconnect_s: 2.0
+  guide_wait_s: 10.0             # 전송 후 가이드 도달을 기다리는 시간
+  guide_tolerance_mm: 0.2
+
+measure:
+  guide_height_mm: 30.0          # 가이드가 용기를 잡는 높이 (업체 답 전 임시)
+  guide_band_mm: 2.0             # 가이드 높이 위아래 이 구간의 지름 평균
+  ignore_bottom_mm: 10.0         # 받침판·벽에 가려 쓰지 않는 아래 구간
+  neck_band_mm: 3.0              # 입구 지름: 윗면에서 이 깊이까지의 구간
+  min_height_mm: 15.0            # 이보다 낮은 물체는 "용기 없음"
+  # --- 임시 고정 배율 (보정 단계 전). 보정 결과(calibration.yaml)가 있으면 그 값을 쓴다 ---
+  mm_per_px: 0.12
+  base_row_px: 2057              # 높이 0(받침판 윗면)의 영상 행
+  container_cols_px: [0, 1400]   # 용기를 찾는 열 범위
+  # 기준 핀
+  pin_diameter_mm: 16.0
+  pin_roi_px: [1440, 1700, 1000, 1450]   # x0, x1, y0, y1
+  pin_ref_center_px: 1565.67     # 등록한 핀 중심 열 (보정 화면 [핀 등록]으로 바꿈)
+  pin_ref_width_px: 133.33       # 등록한 핀 겉보기 지름(화소)
+  pin_warn_pct: 0.125            # 겉보기 지름 차이(%) 경고. 거리 0.5 mm ≈ 0.125 %
+  pin_block_pct: 0.5             # 차단. 거리 2 mm ≈ 0.5 %
+  pin_warn_px: 2.0               # 핀 위치 차이 경고
+  pin_block_px: 5.0              # 차단
+  image_keep: 200                # 보관할 측정 이미지 수

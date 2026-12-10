@@ -1,6 +1,6 @@
 # PLC 시뮬레이터 사양
 
-작성 2026-12-09, 2026-12-10 충진기 구조 반영 · 구현 전 사양. 구현하면서 바뀌는 점은 이 문서에 고쳐 적는다.
+작성 2026-12-09, 2026-12-10 충진기 구조 반영 · **2026-12-10 구현** (`src/roottech/plc_sim/`). 구현하면서 바뀌는 점은 이 문서에 고쳐 적는다.
 
 ## 1. 목적
 
@@ -22,7 +22,7 @@
 
 ## 3. 주소 맵 파일
 
-비전 프로그램과 시뮬레이터가 함께 읽는 파일이다. 위치 제안: `config/plc_map.yaml`.
+비전 프로그램과 시뮬레이터가 함께 읽는 파일이다. 위치: `config/plc_map.yaml` (아래 내용으로 만들었다).
 
 ```yaml
 # 충진기 PLC 주소 맵
@@ -62,6 +62,7 @@ items:
 ```
 
 - `scale: 10`은 "레지스터 값 = mm × 10" (0.1 mm 단위)이다. 충진기 화면이 `123.4`처럼 소수 1자리로 보여 주는 데서 짐작한 가정이다
+- 비전 프로그램은 실제 PLC(`plc.mode: real`)에 연결됐을 때 `assumed` 항목과 `assumed_scale` 항목 모두에 쓰지 않는다 (2026-12-10 결정). 배율이 틀린 채로 D2100에 쓰면 가이드가 엉뚱한 위치로 움직이기 때문이다. 그래서 지금은 실제 PLC에 아무것도 쓰지 않는다. 업체 답(A2·A3)을 받아 맵을 고치고 `assumed_scale`을 지우면 D2100을 쓴다. 실제 PLC에서 `assumed` 항목은 읽지도 않는다
 - `dir`이 없는 항목(D2000~D2012, 피스톤)은 읽기만 한다. 비전 쪽 쓰기 대상이 확정되면 바꾼다
 - 노즐·제품 No.·자동선택 항목의 주소(D2120~D2220)는 자리만 잡아 둔 임의 값이다. 업체 답(`docs/충진기_업체_확인목록.md`)을 받으면 바꾼다
 - 측정 요청·완료 같은 신호 주소는 업체 답을 받은 뒤 추가한다
@@ -106,14 +107,23 @@ items:
 ## 7. 실행과 테스트
 
 ```bash
-python -m <패키지>.plc_sim                    # 창 모드, 0.0.0.0:5020
-python -m <패키지>.plc_sim --headless         # 창 없이
-python -m <패키지>.plc_sim --port 5021 --map config/plc_map.yaml
+python -m roottech.plc_sim                    # 창 모드, 0.0.0.0:5020
+python -m roottech.plc_sim --headless         # 창 없이 (Ctrl+C로 종료)
+python -m roottech.plc_sim --port 5021 --map config/plc_map.yaml --initial config/plc_sim_initial.yaml
 ```
 
-패키지 이름과 위치는 프로젝트 구조를 정할 때 함께 정한다.
+그 밖의 옵션: `--host`, `--no-strict`(맵에 없는 주소도 허용), `--guide-speed`(mm/s). 시작값은 `config/plc_sim_initial.yaml`.
 
-**pytest 픽스처**: 빈 포트에 시뮬레이터를 창 없이 띄우고 `(host, port, sim)`을 넘겨준다. `sim`으로 레지스터 값 확인과 오류 주입을 한다. 비전 프로그램 PLC 모듈에 다음 테스트를 둔다.
+**어디서 돌리나 (2026-12-10 결정)**: 코드는 이 레포 하나에 두고, 평소 개발과 자동 테스트는 운영 PC 안에서 `127.0.0.1:5020`으로 돌린다. 실제 구성처럼 LAN 케이블을 거쳐 시험할 때(NUC LAN 포트, 고정 IP, 케이블 뽑기)는 **윈도우 PC**에서 같은 코드를 돌린다.
+
+**윈도우 PC에서 실제 PLC처럼 띄우기**
+1. Python 3.12를 설치하고 레포를 받는다
+2. `py -3.12 -m venv .venv` → `.venv\Scripts\pip install -r requirements.txt` → `.venv\Scripts\pip install -e .`
+3. `.venv\Scripts\python -m roottech.plc_sim --port 502` (윈도우는 502에 관리자 권한이 필요 없다)
+4. 처음 실행할 때 뜨는 Windows 방화벽 창에서 허용하거나, 인바운드 규칙으로 TCP 502를 연다
+5. 두 PC를 같은 대역 고정 IP로 맞추고, 운영 PC 설정 화면의 PLC에서 IP·포트를 그 PC로 바꾼다. 연결 대상은 "시뮬레이터"로 둔다 (실제 PLC 모드에서는 가정 항목을 쓰지 않으므로)
+
+**pytest 픽스처**: 빈 포트에 시뮬레이터를 창 없이 띄우고 `(host, port, sim)`을 넘겨준다. `sim`으로 레지스터 값 확인과 오류 주입을 한다. 비전 프로그램 PLC 모듈에 다음 테스트를 둔다. 픽스처는 `tests/conftest.py`의 `plc_sim`, 테스트는 `tests/test_plc_sim.py`(통신)와 `tests/test_ui.py`(화면 흐름)에 있고 모두 통과한다 (2026-12-10).
 
 | 테스트 | 기대 결과 |
 |---|---|
@@ -128,9 +138,9 @@ python -m <패키지>.plc_sim --port 5021 --map config/plc_map.yaml
 
 ## 8. 구현 메모
 
-- pymodbus 3.x의 비동기 TCP 서버를 쓴다. 3.x 안에서도 함수·인자 이름이 바뀌어 왔으므로(예: 국번 인자 이름) 설치된 버전의 문서를 확인한다. `requirements.txt`는 `pymodbus>=3.9,<4`
+- **서버는 pymodbus를 쓰지 않고 asyncio로 Modbus TCP(MBAP + FC03/04/16)를 직접 구현했다** (2026-12-10). 설치된 pymodbus 3.16은 서버 데이터 저장소(`ModbusDeviceContext`)를 폐기 예정으로 두고 `SimDevice` 방식으로 바꾸는 중이라, 저장소를 상속하는 방식은 버전마다 깨질 수 있다. 직접 구현하면 FC06 거부(예외 01), 무응답, 지연, 연결 끊기를 정확히 흉내 낼 수 있다. 비전 쪽 클라이언트는 pymodbus(`ModbusTcpClient`, 인자 이름 `device_id`)를 쓰므로 테스트에서 서로 다른 두 구현이 맞물려 검증된다
 - 서버는 별도 스레드의 asyncio 루프에서 돌리고, 창은 0.1초마다 레지스터를 읽어 표시한다. 창 없는 모드에서는 Qt를 불러오지 않는다
-- 쓰기 감지(가이드 이동, 한 워드 쓰기 경고)와 FC06 거부는 데이터 저장소를 상속해 쓰기 함수에서 처리하는 방식을 먼저 검토한다
+- pymodbus 동기 클라이언트는 연결이 끊기면 다음 요청에서 스스로 다시 연결한다. 비전 쪽은 요청이 실패하면 연결을 닫고 `plc.reconnect_s`마다 다시 맺는다
 - 맵 파일을 읽고 D주소를 레지스터 번호로 바꾸고 값을 워드 2개로 나누는 코드는 비전 프로그램과 시뮬레이터가 **같은 모듈**을 쓴다. 변환 규칙이 두 군데로 갈라지지 않게 하기 위해서다
 
 ## 9. 실제 PLC와 다를 수 있는 것

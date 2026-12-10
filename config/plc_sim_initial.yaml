@@ -1,0 +1,5 @@
+# PLC 시뮬레이터 시작값 (맵 항목 key: 변환값). 없는 항목은 0
+guide_pos: 50.0
+guide_auto: 1
+model_no: 1
+container_od: 50.0

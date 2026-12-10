@@ -8,7 +8,7 @@
 
 ## 상태
 
-문서와 개발 환경 설정 단계다. 코드는 아직 없다.
+첫 구현 단계다 (2026-12-10). PLC 시뮬레이터와 UI 화면 5개가 모의 장치로 동작한다. 측정은 임시 고정 배율이고, 실제 카메라는 아직 연결 시험 전이다.
 
 ## 시작하기
 
@@ -17,6 +17,13 @@ git clone https://github.com/TaesuYim/RootTech_camera.git
 cd RootTech_camera
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
+pip install -e .
+```
+
+```bash
+python -m roottech.plc_sim     # PLC 시뮬레이터 (창, 포트 5020)
+python -m roottech.ui          # 비전 프로그램 (--fullscreen: 전체화면)
+python -m pytest               # 테스트
 ```
 
 카메라 SDK, 시리얼 권한, USB 설정은 [`docs/개발환경_설정.md`](docs/개발환경_설정.md)를 따른다.
