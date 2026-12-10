@@ -31,6 +31,7 @@ pip install -r requirements-dev.txt
 | [`docs/UI_설계.md`](docs/UI_설계.md) | 화면 설계 |
 | [`docs/PLC_시뮬레이터_사양.md`](docs/PLC_시뮬레이터_사양.md) | 모의 PLC 사양 |
 | [`docs/보정_지그_설계.md`](docs/보정_지그_설계.md) | 광학 배치, 보정 방법, 지그 |
+| [`docs/충진기_업체_확인목록.md`](docs/충진기_업체_확인목록.md) | 충진기 구조와 업체에 확인할 질문 |
 | [`docs/재료목록.md`](docs/재료목록.md) | 하드웨어 목록 |
 | [`reference/README.md`](reference/README.md) | 제조사 자료 목록 |
 | [`CLAUDE.md`](CLAUDE.md) | Claude Code 작업 안내 |

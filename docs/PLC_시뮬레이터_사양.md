@@ -1,6 +1,6 @@
 # PLC 시뮬레이터 사양
 
-작성 2026-12-09 · 구현 전 사양. 구현하면서 바뀌는 점은 이 문서에 고쳐 적는다.
+작성 2026-12-09, 2026-12-10 충진기 구조 반영 · 구현 전 사양. 구현하면서 바뀌는 점은 이 문서에 고쳐 적는다.
 
 ## 1. 목적
 
@@ -38,23 +38,32 @@ conversion:
   unit_id: 1              # 국번 (가정)
 
 items:
-  - {key: fill_down_pos,   label: 충진 하강 위치,       addr: D2000, type: dword, scale: 1,  unit: raw}
+  # 피스톤 (충진 서보): 흡입량과 3단계 토출. 업체 맵에 있음
+  - {key: fill_down_pos,   label: 충진 하강 위치(흡입량), addr: D2000, type: dword, scale: 1,  unit: raw}
   - {key: fill_down_speed, label: 충진 하강 속도,       addr: D2002, type: dword, scale: 1,  unit: raw}
   - {key: rise1_pos,       label: 1차 상승 위치,        addr: D2004, type: dword, scale: 1,  unit: raw}
   - {key: rise1_speed,     label: 1차 상승 속도,        addr: D2006, type: dword, scale: 1,  unit: raw}
   - {key: rise2_pos,       label: 2차 상승 위치,        addr: D2008, type: dword, scale: 1,  unit: raw}
   - {key: rise2_speed,     label: 2차 상승 속도,        addr: D2010, type: dword, scale: 1,  unit: raw}
   - {key: rise3_speed,     label: 3차 상승 속도,        addr: D2012, type: dword, scale: 1,  unit: raw}
-  - {key: container_od,    label: 용기 외경 치수 입력,  addr: D2100, type: dword, scale: 10, unit: mm, dir: to_plc,   assumed_scale: true}
+  # 용기 가이드: 업체 맵에 있음 (배율만 가정)
+  - {key: container_od,    label: 용기 직경(가이드 높이), addr: D2100, type: dword, scale: 10, unit: mm, dir: to_plc,   assumed_scale: true}
   - {key: guide_pos,       label: 용기 가이드 현재 위치, addr: D2110, type: dword, scale: 10, unit: mm, dir: from_plc, assumed_scale: true}
   # 아래는 업체에 요청한 항목의 자리만 잡아 둔 것 (주소 자체가 가정)
-  - {key: container_h,     label: 용기 전체 높이,       addr: D2102, type: dword, scale: 10, unit: mm, dir: to_plc,   assumed: true}
-  - {key: mouth_dia,       label: 입구 지름,            addr: D2104, type: dword, scale: 10, unit: mm, dir: to_plc,   assumed: true}
-  - {key: model_no,        label: 현재 기종 번호,       addr: D2120, type: word,  scale: 1,  unit: "",  dir: from_plc, assumed: true}
+  - {key: model_no,        label: 현재 제품 No.(1~100),   addr: D2120, type: word,  scale: 1,  unit: "",  dir: from_plc, assumed: true}
+  - {key: guide_auto,      label: 용기 사이즈 자동선택(1=자동), addr: D2130, type: word, scale: 1, unit: "", dir: from_plc, assumed: true}
+  - {key: nozzle_wait_pos,    label: 노즐 대기위치,       addr: D2200, type: dword, scale: 10, unit: mm, dir: to_plc, assumed: true}
+  - {key: nozzle_wait_speed,  label: 노즐 대기위치 속도,  addr: D2202, type: dword, scale: 1,  unit: raw, dir: to_plc, assumed: true}
+  - {key: nozzle_start_pos,   label: 노즐 충진 시작위치,  addr: D2204, type: dword, scale: 10, unit: mm, dir: to_plc, assumed: true}
+  - {key: nozzle_start_speed, label: 노즐 충진 시작위치 속도, addr: D2206, type: dword, scale: 1, unit: raw, dir: to_plc, assumed: true}
+  - {key: nozzle_end_pos,     label: 노즐 충진 완료위치,  addr: D2208, type: dword, scale: 10, unit: mm, dir: to_plc, assumed: true}
+  - {key: nozzle_end_speed,   label: 노즐 충진 완료위치 속도, addr: D2210, type: dword, scale: 1, unit: raw, dir: to_plc, assumed: true}
+  - {key: nozzle_cur_pos,     label: 노즐 서보 현재위치,  addr: D2220, type: dword, scale: 10, unit: mm, dir: from_plc, assumed: true}
 ```
 
 - `scale: 10`은 "레지스터 값 = mm × 10" (0.1 mm 단위)이다. 충진기 화면이 `123.4`처럼 소수 1자리로 보여 주는 데서 짐작한 가정이다
-- `dir`이 없는 항목(D2000~D2012)은 읽기만 한다. 비전 쪽 쓰기 대상이 확정되면 바꾼다
+- `dir`이 없는 항목(D2000~D2012, 피스톤)은 읽기만 한다. 비전 쪽 쓰기 대상이 확정되면 바꾼다
+- 노즐·제품 No.·자동선택 항목의 주소(D2120~D2220)는 자리만 잡아 둔 임의 값이다. 업체 답(`docs/충진기_업체_확인목록.md`)을 받으면 바꾼다
 - 측정 요청·완료 같은 신호 주소는 업체 답을 받은 뒤 추가한다
 
 ## 4. 동작
@@ -64,6 +73,7 @@ items:
 - 레지스터 영역은 맵에 있는 주소만 연다. 맵에 없는 주소를 읽거나 쓰면 예외 응답 02(Illegal Data Address)를 돌려준다. 주소를 잘못 계산한 버그를 잡기 위해서다. `strict: false`로 끌 수 있다
 
 **가이드 이동**
+- 자동선택(`guide_auto` = 1, 시뮬레이터 초기값 1)일 때만 움직인다. 0이면 D2100이 바뀌어도 그대로다
 - D2100 두 워드가 FC16 한 번으로 써지면, 그 값을 목표로 D2110이 일정 속도(기본 20 mm/s)로 움직인다. 50 ms마다 갱신
 - 목표가 범위(기본 10.0~110.0 mm) 밖이면 움직이지 않고 기록에 "범위 밖"을 남긴다
 - "가이드 멈춤" 오류를 켜면 D2110이 움직이지 않는다 (비전 쪽 시간 초과 처리 시험용)
@@ -109,11 +119,12 @@ python -m <패키지>.plc_sim --port 5021 --map config/plc_map.yaml
 |---|---|
 | D2100에 52.3 mm 쓰기 | 레지스터 2100·2101에 523이 들어가고, 다시 읽으면 52.3 |
 | 쓰기 후 가이드 이동 | D2110이 52.3 mm에 도달 |
+| 자동선택 꺼짐 | D2100을 써도 가이드가 움직이지 않고, 비전 화면이 "자동선택 아님"을 알림 |
 | FC06을 쓰지 않음 | 시뮬레이터 기록에 FC06 요청이 없음 |
 | DOUBLE WORD 한 번에 쓰기 | 한 워드만 쓴 경고가 없음 |
 | 연결 끊기 후 | 비전 쪽이 재연결하고 상태를 "연결"로 되돌림 |
 | 무응답 | 시간 초과 오류를 화면에 알리고 멈추지 않음 |
-| 가정 항목 | 실제 PLC 모드에서는 assumed 항목 쓰기를 거부 |
+| 가정 항목 | 실제 PLC 모드에서는 assumed 항목(노즐 값 등) 쓰기를 거부 |
 
 ## 8. 구현 메모
 
