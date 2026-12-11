@@ -56,6 +56,7 @@ class DeviceWorker(QObject):
         self.live = True
         self.want_sharp = False
         self.last_full: np.ndarray | None = None
+        self.full_size: tuple[int, int] | None = None   # 원본 영상 (폭, 높이). 미리보기 상자 그리기용
         self._busy = False
         self.req_measure.connect(self.do_measure)
         self.req_light.connect(self.do_light)
@@ -135,6 +136,7 @@ class DeviceWorker(QObject):
             self.camera_state.emit(DevState("bad", "끊김", str(e)))
             return
         self.last_full = img
+        self.full_size = (img.shape[1], img.shape[0])
         sh = sharpness(img) if self.want_sharp else -1.0
         self.frame.emit(self._preview(img), sh)
 

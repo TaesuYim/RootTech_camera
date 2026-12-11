@@ -12,7 +12,7 @@ from roottech.measure.silhouette import MeasureResult
 from roottech.storage import HistoryRow, new_record_id
 from roottech.ui import widgets as W
 from roottech.ui.context import AppContext
-from roottech.ui.imageview import CurvePlot, ImageView, overlay_dict
+from roottech.ui.imageview import CurvePlot, ImageView, overlay_dict, roi_overlay
 from roottech.ui.style import BAD, MUTED, OK, WARN
 
 # 상태
@@ -156,7 +156,7 @@ class RunScreen(QWidget):
 
     def _on_frame(self, img, sharp):
         if self.state in (IDLE, FAILED) and self.active:
-            self.view.set_frame(img)
+            self.view.set_frame(img, self.ctx.dev.full_size, roi_overlay(self.ctx.measure_settings()))
 
     def _on_measured(self, res: MeasureResult, img):
         if self.state != MEASURING:

@@ -89,10 +89,10 @@ def test_plc_disconnect_blocks_send(qtbot, app_env):
     qtbot.waitUntil(lambda: run.state == "측정 완료", timeout=5000)
     sim.stop_server()
     qtbot.waitUntil(lambda: ctx.states["plc"].state == "bad", timeout=5000)
-    assert not run.b_send.isEnabled() and "연결" in run.reason.text()
+    qtbot.waitUntil(lambda: not run.b_send.isEnabled() and "연결" in run.reason.text(), timeout=3000)
     sim.start_server()
     wait_plc(qtbot, ctx)
-    assert run.b_send.isEnabled()
+    qtbot.waitUntil(run.b_send.isEnabled, timeout=5000)   # 다시 연결된 뒤 버튼 갱신은 비동기
 
 
 def test_admin_lock(qtbot, app_env, monkeypatch):

@@ -29,10 +29,17 @@ def overlay_dict(res, settings) -> dict:
         }
     d["base_row"] = settings.base_row_px
     d["mm_per_px"] = settings.mm_per_px
+    d.update(roi_overlay(settings))
     if res is not None and res.pin is not None:
-        d["pin_roi"] = list(settings.pin_roi_px)
         d["pin_status"] = res.pin.status
     return d
+
+
+def roi_overlay(settings) -> dict:
+    """측정에 쓰는 영역 상자 (영상 좌표). 미리보기에 겹쳐 그린다."""
+    c0, c1 = settings.container_cols_px
+    return {"container_box": [c0, c1, 0, int(settings.row_of(settings.ignore_bottom_mm))],
+            "pin_roi": list(settings.pin_roi_px)}
 
 
 class ImageView(QWidget):
@@ -119,6 +126,17 @@ class ImageView(QWidget):
                     p.rotate(-90)
                     p.drawText(QPointF(-30, 0), f"{ov['height']:.1f}")
                     p.restore()
+        font = QFont(self.font())
+        font.setPixelSize(15)
+        font.setBold(True)
+        p.setFont(font)
+        box = ov.get("container_box")
+        if box:
+            x0, x1, y0, y1 = box
+            p.setPen(QPen(QColor("#ffd600"), 2, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(QRectF(X(x0), Y(y0), (x1 - x0) * k, (y1 - y0) * k))
+            p.drawText(QPointF(X(x0) + 6, Y(y1) - 8), "측정 영역")
         roi = ov.get("pin_roi")
         if roi:
             color = {"ok": "#00e676", "warn": "#ffb300", "block": "#ff5252"}.get(ov.get("pin_status"), "#ffffff")

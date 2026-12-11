@@ -7,7 +7,9 @@ from roottech.measure.silhouette import MeasureSettings, measure
 
 @pytest.fixture(scope="module")
 def settings():
-    return MeasureSettings.from_config(AppConfig()["measure"])
+    # 기본 설정만 쓴다 (이 PC의 app.local.yaml 시험 값에 영향받지 않게)
+    from roottech.config import read_yaml
+    return MeasureSettings.from_config(read_yaml(AppConfig().base_path)["measure"])
 
 
 @pytest.fixture
@@ -54,3 +56,37 @@ def test_low_container(cam, settings):
     cam.select(0)
     r = measure(cam.grab(), settings)
     assert r.ok and r.low_for_guide and r.guide_d is None
+
+
+def _cyl_edges(x_mm, r, f, zw, u0):
+    """뒷면이 거리 zw 면에 닿은 반지름 r 원통의 실루엣 윤곽 열."""
+    import numpy as np
+    zc = zw - r
+    tc, a = np.arctan(x_mm / zc), np.arcsin(r / np.hypot(x_mm, zc))
+    return u0 + f * np.tan(tc - a), u0 + f * np.tan(tc + a)
+
+
+def test_wall_model_roundtrip():
+    """핀과 기준 용기로 초점거리·뒷면 거리를 되찾고, 다른 지름 용기를 바르게 잰다."""
+    from roottech.measure.silhouette import _solve_wall, _wall_diameter
+    f, zw, width = 1900.0, 180.0, 2448
+    u0 = width / 2
+    pin = _cyl_edges(60.0, 1.5, f, zw, u0)
+    ref = _cyl_edges(-10.0, 37.5, f, zw, u0)
+    f2, zw2 = _solve_wall(pin, ref, 3.0, 75.0, width)
+    assert f2 == pytest.approx(f, rel=1e-4)
+    assert zw2 == pytest.approx(zw, rel=1e-4)
+    s = MeasureSettings(scale_model="wall", focal_px=f2, wall_z_mm=zw2)
+    for d, x in ((40.0, 0.0), (60.0, -25.0), (90.0, 5.0)):
+        assert float(_wall_diameter(*_cyl_edges(x, d / 2, f, zw, u0), s, width)) == pytest.approx(d, abs=0.01)
+
+
+def test_top_cut_measures_diameter(cam, settings):
+    """윗부분이 영상 밖이어도 지름은 재고 높이는 비운다."""
+    import numpy as np
+    img = cam.grab()
+    c0, c1 = settings.container_cols_px
+    mid = int(np.mean(np.flatnonzero(img[1500, c0:c1] < 100))) + c0
+    img[:1500, mid - 30:mid + 30] = 0   # 위 끝까지 닿는 긴 목
+    r = measure(img, settings)
+    assert r.ok and r.top_cut and r.height is None and r.neck_d is None and r.max_od is not None

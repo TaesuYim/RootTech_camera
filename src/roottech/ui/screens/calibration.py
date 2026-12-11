@@ -1,17 +1,18 @@
 """보정 화면 (관리자, docs/UI_설계.md 6장).
 
-지금 되는 것: 설치 보조(기준선, 선명도), 기준 핀 확인·등록, 보정 이력.
-마스터 보정·카메라 내부 보정 계산은 7단계(보정·측정 알고리즘)에서 넣는다.
+지금 되는 것: 설치 보조(기준선, 선명도, 측정 영역 상자), 기준 핀 확인·등록,
+기준 용기 보정(핀 + 지름을 아는 용기 → wall 모델, docs/보정_지그_설계.md 8.3장), 보정 이력.
+카메라 내부 보정(체커보드)은 아직 없다.
 """
 
 from __future__ import annotations
 
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from roottech.measure.silhouette import check_pin
+from roottech.measure.silhouette import calibrate_wall, check_pin
 from roottech.ui import widgets as W
 from roottech.ui.context import AppContext
-from roottech.ui.imageview import ImageView
+from roottech.ui.imageview import ImageView, roi_overlay
 from roottech.ui.style import GAP
 
 
@@ -53,8 +54,13 @@ class CalibrationScreen(QWidget):
         row.addWidget(self.b_pin_d)
         right.addLayout(row)
         right.addSpacing(10)
-        right.addWidget(W.label("마스터 보정·카메라 내부 보정은 보정 알고리즘 단계에서 추가합니다. "
-                                "지금 측정은 임시 고정 배율을 씁니다.", "Muted", wrap=True))
+        row2 = QHBoxLayout()
+        row2.setSpacing(GAP)
+        self.b_cont = W.button("기준 용기 보정")
+        row2.addWidget(self.b_cont)
+        self.model_info = W.label("", "Muted", wrap=True)
+        row2.addWidget(self.model_info, 1)
+        right.addLayout(row2)
         self.log = W.label("", "Muted", wrap=True)
         right.addWidget(self.log)
         right.addStretch(1)
@@ -63,6 +69,7 @@ class CalibrationScreen(QWidget):
         self.b_pin_check.clicked.connect(self.pin_check)
         self.b_pin_reg.clicked.connect(self.pin_register)
         self.b_pin_d.clicked.connect(self.pin_diameter)
+        self.b_cont.clicked.connect(self.container_calib)
         ctx.dev.frame.connect(self._on_frame)
         self._show_log()
 
@@ -76,7 +83,7 @@ class CalibrationScreen(QWidget):
     def _on_frame(self, img, sharp):
         if not self.active:
             return
-        self.view.set_frame(img)
+        self.view.set_frame(img, self.ctx.dev.full_size, roi_overlay(self.ctx.measure_settings()))
         if sharp >= 0:
             self.best_sharp = max(self.best_sharp, sharp)
             self.sharp.setText(f"{sharp:.0f}")
@@ -127,7 +134,36 @@ class CalibrationScreen(QWidget):
             self.ctx.apply_config()
             self._show_log()
 
+    def container_calib(self):
+        img = self._last_image()
+        if img is None:
+            return
+        s = self.ctx.measure_settings()
+        d = W.ask_number(self, "기준 용기 실측 지름 (mm, 카메라에서 보이는 좌우 폭)", 75.0, decimals=2, lo=5, hi=150)
+        if d is None:
+            return
+        try:
+            c = calibrate_wall(img, s, float(d))
+        except ValueError as e:
+            W.message(self, "기준 용기 보정", str(e))
+            return
+        if not W.confirm(self, "기준 용기 보정",
+                         (f"초점거리 {s.focal_px:.0f} px는 그대로 두고 용기 Ø{float(d):g} mm로 뒷면 거리를 다시 구합니다.\n"
+                          if s.focal_px > 0 else f"핀 Ø{s.pin_diameter_mm:g} mm와 용기 Ø{float(d):g} mm로 보정합니다.\n") +
+                         f"핀 {c.pin_width_px:.2f} px, 용기 {c.cont_width_px:.1f} px (행 {c.rows[0]}~{c.rows[1]})\n"
+                         f"→ 초점거리 {c.focal_px:.0f} px, 뒷면까지 {c.wall_z_mm:.1f} mm\n\n"
+                         "용기 뒷면이 조명면에 닿아 있어야 합니다. 핀 위치·크기도 지금 영상으로 다시 등록합니다."):
+            return
+        self.ctx.calib.set("기준 용기 보정", c.values(), note=f"용기 {float(d):g} mm, 핀 {s.pin_diameter_mm:g} mm")
+        self.ctx.apply_config()
+        self.pin_check()
+        self._show_log()
+
     def _show_log(self):
+        s = self.ctx.measure_settings()
+        self.model_info.setText(
+            f"원근 보정 사용 중: 초점거리 {s.focal_px:.0f} px, 뒷면까지 {s.wall_z_mm:.1f} mm" if s.scale_model == "wall"
+            else f"고정 배율 {s.mm_per_px:g} mm/px (보정 전). 핀과 지름을 아는 용기를 조명면에 붙이고 누르세요")
         days = self.ctx.calib.days_since_last()
         lines = [f"마지막 보정 뒤 {days}일" if days is not None else "보정 기록 없음"]
         for e in self.ctx.calib.log[-3:][::-1]:

@@ -1,7 +1,11 @@
 """실루엣 영상에서 용기 치수를 잰다.
 
-**지금은 임시 계산이다.** 고정 배율(mm_per_px)과 높이 0의 영상 행(base_row_px)만 쓴다.
-원근 보정(docs/보정_지그_설계.md 4장: 중심 깊이 Zc, 원통 접선, 윗면 보정)은 보정 단계(7단계)에서 넣는다.
+배율 방식(scale_model) 두 가지:
+- fixed: 고정 배율(mm_per_px). 보정 전 임시
+- wall: 용기와 기준 핀이 같은 뒷면(조명면)에 붙어 있다고 보고 원근 식으로 지름을 구한다
+  (docs/보정_지그_설계.md 4장 식). 초점거리(화소)와 뒷면까지 거리는 calibrate_wall()로
+  지름을 아는 용기 두 개(또는 핀과 용기)로 구한다 (8.3·8.4장). 초점거리를 알면 용기 하나로
+  뒷면 거리만 다시 구한다. 카메라 숙임은 아직 보정하지 않는다.
 
 흐름: 이진화(Otsu) → 행마다 왼쪽·오른쪽 윤곽(서브픽셀) → 높이별 지름 곡선 →
 가이드 높이 지름, 최대 외경, 전체 높이, 입구 지름. 기준 핀은 따로 확인한다.
@@ -54,6 +58,7 @@ class MeasureResult:
     profile_d: np.ndarray = field(default_factory=lambda: np.zeros(0))
     pin: PinCheck | None = None
     low_for_guide: bool = False          # 용기가 가이드 높이보다 낮음
+    top_cut: bool = False                # 용기 윗부분이 영상 밖 (높이·입구 지름 없음)
     # 겹쳐 그리기용 (영상 좌표)
     edge_rows: np.ndarray = field(default_factory=lambda: np.zeros(0))
     edge_left: np.ndarray = field(default_factory=lambda: np.zeros(0))
@@ -85,6 +90,11 @@ class MeasureSettings:
     pin_block_pct: float = 0.5
     pin_warn_px: float = 2.0
     pin_block_px: float = 5.0
+    # wall 모델 (calibrate_wall 결과)
+    scale_model: str = "fixed"           # "fixed" | "wall"
+    focal_px: float = 0.0                # 유효 초점거리 (화소)
+    wall_z_mm: float = 0.0               # 카메라 투영 중심 → 뒷면(조명면) 거리
+    center_col_px: float = -1.0          # 광축 열. 음수면 영상 가운데
 
     @classmethod
     def from_config(cls, cfg: dict, calib: dict | None = None) -> "MeasureSettings":
@@ -139,6 +149,90 @@ def _row_edges(row: np.ndarray, thr: float) -> tuple[float, float] | None:
     return xl, xr
 
 
+def _wall_diameter(xl, xr, s: MeasureSettings, width: int):
+    """윤곽 열(xl, xr) → 지름(mm). 원통 뒷면이 거리 wall_z_mm인 면에 닿아 있다고 본다.
+
+    r = Zc·sinα / cosθc (4장 식), Zc = Zw − r  →  r = Zw·q / (1 + q),  q = sinα / cosθc
+    """
+    u0 = s.center_col_px if s.center_col_px >= 0 else width / 2
+    tl = np.arctan((np.asarray(xl, float) - u0) / s.focal_px)
+    tr = np.arctan((np.asarray(xr, float) - u0) / s.focal_px)
+    q = np.sin((tr - tl) / 2) / np.cos((tr + tl) / 2)
+    return 2 * s.wall_z_mm * q / (1 + q)
+
+
+def _solve_wall(pin_lr, cont_lr, pin_d, cont_d, width, u0=-1.0):
+    """핀과 용기 윤곽(열)과 실제 지름으로 초점거리(화소)와 뒷면 거리를 구한다. 이분법."""
+    def predict(f):
+        t = MeasureSettings(scale_model="wall", focal_px=f, wall_z_mm=1.0, center_col_px=u0)
+        qp = _wall_diameter(*pin_lr, t, width) / 2      # Zw=1일 때 r/Zw = q/(1+q)
+        zw = (pin_d / 2) / qp
+        return zw, float(_wall_diameter(*cont_lr, MeasureSettings(scale_model="wall", focal_px=f, wall_z_mm=zw,
+                                                                 center_col_px=u0), width))
+    lo, hi = 300.0, 50000.0
+    if not predict(lo)[1] < cont_d < predict(hi)[1]:
+        raise ValueError(f"용기 지름 {cont_d} mm가 이 영상으로 맞출 수 있는 범위 "
+                         f"({predict(lo)[1]:.1f}~{predict(hi)[1]:.1f} mm) 밖입니다")
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        if predict(mid)[1] < cont_d:
+            lo = mid
+        else:
+            hi = mid
+    f = (lo + hi) / 2
+    return f, predict(f)[0]
+
+
+@dataclass
+class WallCalib:
+    focal_px: float
+    wall_z_mm: float
+    pin_center_px: float
+    pin_width_px: float
+    cont_width_px: float
+    rows: tuple[int, int]
+
+    def values(self) -> dict:
+        return {"scale_model": "wall", "focal_px": self.focal_px, "wall_z_mm": self.wall_z_mm,
+                "pin_ref_center_px": self.pin_center_px, "pin_ref_width_px": self.pin_width_px}
+
+
+def calibrate_wall(img: np.ndarray, s: MeasureSettings, container_d_mm: float) -> WallCalib:
+    """기준 핀(pin_diameter_mm)과 지름을 아는 용기 하나로 wall 모델 값을 구한다.
+
+    용기 지름은 핀 ROI와 같은 행 범위에서 잰다 (카메라 숙임 영향을 줄이려고).
+    """
+    if img.ndim != 2:
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    thr = threshold(img)
+    pc = check_pin(img, s, thr)
+    if pc.center_px is None:
+        raise ValueError(f"기준 핀을 찾지 못했습니다: {pc.message}")
+    _, _, y0, y1 = s.pin_roi_px
+    c0, c1 = s.container_cols_px
+    region = img[:, c0:c1].astype(np.float32)
+    ls, rs = [], []
+    for r in range(y0, y1):
+        e = _row_edges(region[r], thr)
+        if e is None or e[0] <= 0.5 or e[1] >= region.shape[1] - 0.5:
+            continue
+        ls.append(e[0] + c0)
+        rs.append(e[1] + c0)
+    if len(ls) < 0.5 * (y1 - y0):
+        raise ValueError("핀과 같은 높이에서 용기 윤곽을 찾지 못했습니다 (측정 영역 안에 용기가 있어야 합니다)")
+    xl, xr = float(np.median(ls)), float(np.median(rs))
+    if s.focal_px > 0:
+        # 초점거리를 이미 알면(두 용기로 구함) 기준 용기 하나로 뒷면 거리만 다시 구한다.
+        # 핀은 위치·크기 확인용으로만 등록한다 (핀이 용기 뒷면과 같은 면에 있다는 보장이 없어서, 8.4장)
+        f = s.focal_px
+        unit = MeasureSettings(scale_model="wall", focal_px=f, wall_z_mm=1.0, center_col_px=s.center_col_px)
+        zw = container_d_mm / float(_wall_diameter(xl, xr, unit, img.shape[1]))
+    else:
+        pin_lr = (pc.center_px - pc.width_px / 2, pc.center_px + pc.width_px / 2)
+        f, zw = _solve_wall(pin_lr, (xl, xr), s.pin_diameter_mm, container_d_mm, img.shape[1], s.center_col_px)
+    return WallCalib(f, zw, pc.center_px, pc.width_px, xr - xl, (y0, y1))
+
+
 def check_pin(img: np.ndarray, s: MeasureSettings, thr: float | None = None) -> PinCheck:
     x0, x1, y0, y1 = s.pin_roi_px
     roi = img[y0:y1, x0:x1].astype(np.float32)
@@ -182,8 +276,7 @@ def measure(img: np.ndarray, s: MeasureSettings) -> MeasureResult:
     if dark_rows.size == 0 or s.h_of(dark_rows[0]) < s.min_height_mm:
         return MeasureResult(False, "no_container", ERRORS["no_container"], pin=pin)
     top = int(dark_rows[0])
-    if top == 0:
-        return MeasureResult(False, "out_of_range", ERRORS["out_of_range"], pin=pin)
+    top_cut = top == 0          # 윗부분이 영상 밖: 지름은 재고 높이·입구는 비운다
 
     rows, lefts, rights = [], [], []
     for r in range(top, bottom_row):
@@ -202,6 +295,16 @@ def measure(img: np.ndarray, s: MeasureSettings) -> MeasureResult:
     if rows.size < 0.9 * expected:
         return MeasureResult(False, "broken_contour", ERRORS["broken_contour"], pin=pin)
 
+    if s.scale_model == "wall":
+        if s.focal_px <= 0 or s.wall_z_mm <= 0:
+            raise ValueError("wall 모델 보정값(focal_px, wall_z_mm)이 없습니다")
+        diam = _wall_diameter(lefts, rights, s, img.shape[1])
+        # 세로 배율: 용기 중심 깊이의 화소 크기 (카메라 숙임은 무시)
+        from dataclasses import replace
+        s = replace(s, mm_per_px=float((s.wall_z_mm - np.median(diam) / 2) / s.focal_px))
+    else:
+        diam = (rights - lefts) * s.mm_per_px
+
     # 맨 윗줄: 윗면이 걸친 화소의 밝기로 서브픽셀 위치를 구한다
     col_mid = int(round((lefts[0] + rights[0]) / 2)) - c0
     at = float(region[top, col_mid])
@@ -211,7 +314,6 @@ def measure(img: np.ndarray, s: MeasureSettings) -> MeasureResult:
     top_edge = top + 1 - frac
     height = s.h_of(top_edge)
 
-    diam = (rights - lefts) * s.mm_per_px
     hts = s.h_of(rows + 0.5)
 
     # 1 mm 간격 곡선 (구간 중앙값)
@@ -237,15 +339,17 @@ def measure(img: np.ndarray, s: MeasureSettings) -> MeasureResult:
 
     # 입구 지름: 윗면에서 0.5 mm 아래 ~ neck_band 아래 구간의 중앙값
     nm = (hts <= height - 0.5) & (hts >= height - s.neck_band_mm)
-    neck_d = float(np.median(diam[nm])) if nm.any() else None
+    neck_d = float(np.median(diam[nm])) if nm.any() and not top_cut else None
 
     step = max(1, rows.size // 400)
     return MeasureResult(
         ok=True, guide_d=guide_d, guide_h=s.guide_height_mm, max_od=max_od, max_od_h=max_h,
-        height=float(height), neck_d=neck_d, profile_h=prof_h, profile_d=prof_d, pin=pin, low_for_guide=low,
+        height=None if top_cut else float(height), neck_d=neck_d, profile_h=prof_h, profile_d=prof_d, pin=pin,
+        low_for_guide=low, top_cut=top_cut,
+        message="용기 윗부분이 화면 밖이라 높이·입구 지름은 잴 수 없습니다" if top_cut else "",
         edge_rows=rows[::step], edge_left=lefts[::step], edge_right=rights[::step],
-        top_row=float(top_edge), guide_row=s.row_of(s.guide_height_mm), max_row=s.row_of(max_h),
-        neck_row=s.row_of(height - s.neck_band_mm / 2),
+        top_row=None if top_cut else float(top_edge), guide_row=s.row_of(s.guide_height_mm), max_row=s.row_of(max_h),
+        neck_row=None if top_cut else s.row_of(height - s.neck_band_mm / 2),
     )
 
 
