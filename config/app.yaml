@@ -5,8 +5,8 @@
 data_dir: ~/roottech_data        # 품목, 보정, 이력, 이미지, 로그
 
 ui:
-  width: 1280                    # 터치 모니터 해상도 가정 (실물 확인 전)
-  height: 800
+  width: 1024                    # 8" 터치 모니터 1024×768 (2026-12-12 사용자 확인)
+  height: 768
   fullscreen: false              # --fullscreen 옵션으로도 켤 수 있다
   lock_timeout_s: 300            # 관리자 잠금 해제 후 조작이 없으면 다시 잠그는 시간
 
@@ -53,7 +53,8 @@ measure:
   mm_per_px: 0.12
   base_row_px: 2057              # 높이 0(받침판 윗면)의 영상 행
   container_cols_px: [0, 1400]   # 용기를 찾는 열 범위
-  # 기준 핀
+  # 기준 핀 (셋업 때 기준을 잡는 용도. 측정마다 확인할지는 pin_check)
+  pin_check: "off"               # off(안 함) | warn(결과만 표시) | block(실패면 PLC 전송 막음)
   pin_diameter_mm: 16.0
   pin_roi_px: [1440, 1700, 1000, 1450]   # x0, x1, y0, y1
   pin_ref_center_px: 1565.67     # 등록한 핀 중심 열 (보정 화면 [핀 등록]으로 바꿈)

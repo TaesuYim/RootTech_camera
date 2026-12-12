@@ -2,7 +2,7 @@
 
 화장품 용기 비전 측정 프로그램. 카메라와 면조명(백라이트) 사이에 놓은 용기의 외경·높이·형상을 측정해 충진기 PLC로 보낸다.
 
-- 실행 환경: Ubuntu 24.04, ASUS NUC14MNK35, 10.1" 터치 모니터
+- 실행 환경: Ubuntu 24.04, ASUS NUC14MNK35, 8" 1024×768 터치 모니터
 - 개발 언어: Python 3.12 + PySide6
 - 장비: Hikrobot MV-CS050-10UM 카메라, 선시스템 DFL-300X200 면조명 + DPS-0212 컨트롤러(RS-232), LS XGB PLC(Modbus TCP)
 

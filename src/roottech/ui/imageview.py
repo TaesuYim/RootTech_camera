@@ -38,12 +38,14 @@ def overlay_dict(res, settings) -> dict:
 def roi_overlay(settings) -> dict:
     """측정에 쓰는 영역 상자 (영상 좌표). 미리보기에 겹쳐 그린다."""
     c0, c1 = settings.container_cols_px
-    return {"container_box": [c0, c1, 0, int(settings.row_of(settings.ignore_bottom_mm))],
-            "pin_roi": list(settings.pin_roi_px)}
+    d = {"container_box": [c0, c1, 0, int(settings.row_of(settings.ignore_bottom_mm))]}
+    if settings.pin_check != "off":
+        d["pin_roi"] = list(settings.pin_roi_px)
+    return d
 
 
 class ImageView(QWidget):
-    def __init__(self, w: int = 515, h: int = 616):
+    def __init__(self, w: int = 515, h: int = 612):
         super().__init__()
         self.setFixedSize(w, h)
         self.image: QImage | None = None

@@ -148,3 +148,32 @@ def test_numpad_range(qtbot):
         d._key(k)
     d._ok()
     assert d.value == 35.5
+
+
+def test_product_copy_and_pick(qtbot, app_env, monkeypatch):
+    """기종 복사: 12번 → 30번. 운전 화면 제품 No. 칸으로 품목 바꾸기."""
+    win, ctx, _ = app_env
+    from roottech.ui.screens.products import CopyDialog
+    ctx.unlock()
+    d = CopyDialog(win, ctx, 12)
+    qtbot.addWidget(d)
+    d.dst = 30
+    d._copy()
+    p = ctx.products.products[30]
+    assert p.name == "토너 150ml" and p.ref_max_od == 52.5 and p.last_measured == ""
+    monkeypatch.setattr(W, "ask_number", lambda *a, **k: 30)
+    run = win.screens["run"]
+    run.pick_product()
+    assert ctx.products.current_no == 30 and "30" in run.b_no.text()
+
+
+def test_alarm_on_failed_measure(qtbot, app_env):
+    win, ctx, _ = app_env
+    qtbot.waitUntil(lambda: ctx.dev.camera is not None, timeout=5000)
+    ctx.dev.camera.present = False
+    run = win.screens["run"]
+    run.start_measure()
+    qtbot.waitUntil(lambda: run.state == "측정 실패", timeout=5000)
+    assert any(a.kind == "측정" and "용기가 없습니다" in a.text for a in ctx.alarms.rows)
+    win.go("alarms")
+    assert "측정" in win.screens["alarms"].cells[0][1].text()

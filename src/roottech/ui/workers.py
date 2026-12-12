@@ -46,7 +46,7 @@ class DeviceWorker(QObject):
     req_live = Signal(bool, bool)            # 미리보기 켜기, 선명도 계산
     req_shutdown = Signal()
 
-    PREVIEW_SIZE = (515, 616)                # 폭, 높이 (운전 화면 영상 칸)
+    PREVIEW_SIZE = (430, 584)                # 폭, 높이 (운전 화면 영상 칸, 1024×768 기준)
 
     def __init__(self, cam_cfg: dict, light_cfg: dict, settings: MeasureSettings):
         super().__init__()

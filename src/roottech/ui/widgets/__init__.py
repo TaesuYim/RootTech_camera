@@ -10,7 +10,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -25,12 +26,12 @@ from PySide6.QtWidgets import (
 )
 
 from roottech.ui.hangul import HangulComposer
-from roottech.ui.style import GAP, TOUCH
+from roottech.ui.style import BG, BG_DOT, GAP, TOUCH
 
 
 def button(text: str, *, primary=False, danger=False, w: int | None = None, h: int | None = None,
            checkable=False, row=False) -> QPushButton:
-    """장갑용 버튼. 높이는 기본 118 px(20 mm). w를 주면 폭도 고정, 안 주면 가로로 늘어난다."""
+    """장갑용 버튼. 높이는 기본 126 px(20 mm). w를 주면 폭도 고정, 안 주면 가로로 늘어난다."""
     b = QPushButton(text)
     b.setFocusPolicy(Qt.NoFocus)
     if primary:
@@ -60,6 +61,60 @@ def label(text: str = "", obj: str | None = None, wrap=False, align=None) -> QLa
     return lb
 
 
+# ====================================================================== 산업용 칸 (충진기 HMI 모양)
+def in_box(text: str = "", *, w: int | None = None, h: int | None = None, font: int | None = None) -> QPushButton:
+    """파란 칸: 눌러서 값을 바꾸는 곳. 누르는 대상이라 높이 126 px 이상."""
+    b = button(text, w=w, h=h)
+    b.setProperty("inbox", True)
+    if font:
+        b.setStyleSheet(f"font-size: {font}px;")
+    return b
+
+
+def out_box(text: str = "-", *, big=False, w: int | None = None, h: int | None = None, align=None) -> QLabel:
+    """검은 칸: 읽기 전용 현재값 (측정값, PLC에서 읽은 값)."""
+    lb = label(text, "OutBoxBig" if big else "OutBox", align=align or (Qt.AlignRight | Qt.AlignVCenter))
+    if w:
+        lb.setFixedWidth(w)
+    if h:
+        lb.setFixedHeight(h)
+    return lb
+
+
+def cell(text: str = "", *, head=False, w: int | None = None, h: int | None = None, align=None) -> QLabel:
+    """표 칸 (회색, 가는 테두리). head=True는 머리 칸."""
+    lb = label(text, "HeadCell" if head else "Cell", align=align or Qt.AlignCenter)
+    if w:
+        lb.setFixedWidth(w)
+    if h:
+        lb.setFixedHeight(h)
+    return lb
+
+
+def name_tag(text: str, *, blue=False, w: int | None = None, h: int | None = None) -> QLabel:
+    """연두(또는 하늘) 이름표 칸."""
+    lb = label(text, "NameTagBlue" if blue else "NameTag", align=Qt.AlignCenter, wrap=True)
+    if w:
+        lb.setFixedWidth(w)
+    if h:
+        lb.setFixedHeight(h)
+    return lb
+
+
+class DottedBackground(QWidget):
+    """HMI 화면처럼 회색 바탕에 점 격자를 그린다. 화면들은 이 위에 놓인다."""
+
+    STEP = 14
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(BG))
+        p.setPen(QColor(BG_DOT))
+        for y in range(self.STEP // 2, self.height(), self.STEP):
+            for x in range(self.STEP // 2, self.width(), self.STEP):
+                p.drawPoint(QPointF(x, y))
+
+
 class TouchDialog(QDialog):
     """테두리 없는 모달 창. 부모 창 가운데에 뜬다."""
 
@@ -87,10 +142,10 @@ class TouchDialog(QDialog):
 # ====================================================================== 확인·알림
 class ConfirmDialog(TouchDialog):
     def __init__(self, parent, title: str, text: str, ok_text="확인", cancel_text="취소", danger=False):
-        super().__init__(parent, 1000, 520)
+        super().__init__(parent, 960, 480)
         self.body.addWidget(label(title, "Title"))
         t = label(text, wrap=True)
-        t.setStyleSheet("font-size: 26px;")
+        t.setStyleSheet("font-size: 24px;")
         self.body.addWidget(t, 1)
         row = QHBoxLayout()
         self.ok = button(ok_text, primary=not danger, danger=danger, w=300, h=130)
@@ -106,14 +161,14 @@ class ConfirmDialog(TouchDialog):
 
 class MessageDialog(TouchDialog):
     def __init__(self, parent, title: str, text: str):
-        super().__init__(parent, 900, 460)
+        super().__init__(parent, 880, 440)
         self.body.addWidget(label(title, "Title"))
         t = label(text, wrap=True)
-        t.setStyleSheet("font-size: 26px;")
+        t.setStyleSheet("font-size: 24px;")
         self.body.addWidget(t, 1)
         row = QHBoxLayout()
         row.addStretch(1)
-        b = button("닫기", w=280)
+        b = button("닫기", w=240)
         b.clicked.connect(self.accept)
         row.addWidget(b)
         self.body.addLayout(row)
@@ -125,7 +180,7 @@ class ChoiceDialog(TouchDialog):
     PER_PAGE = 4
 
     def __init__(self, parent, title: str, options: list[tuple[str, object]], current=None):
-        super().__init__(parent, 900, 760)
+        super().__init__(parent, 900, 690)
         self.options = options
         self.value = None
         self.page = 0
@@ -133,6 +188,8 @@ class ChoiceDialog(TouchDialog):
             for i, (_, v) in enumerate(options):
                 if v == current:
                     self.page = i // self.PER_PAGE
+        self.body.setContentsMargins(24, 16, 24, 16)
+        self.body.setSpacing(12)
         self.body.addWidget(label(title, "Title"))
         mid = QHBoxLayout()
         col = QVBoxLayout()
@@ -145,23 +202,22 @@ class ChoiceDialog(TouchDialog):
             self.slots.append(b)
         col.addStretch(1)
         mid.addLayout(col, 1)
+        # 오른쪽 세로줄: ▲ · ▼ · 취소 (보기 4줄과 같은 높이에 들어간다)
         nav = QVBoxLayout()
-        self.up = button("▲", w=TOUCH)
-        self.down = button("▼", w=TOUCH)
+        nav.setSpacing(14)
+        self.up = button("▲", w=180)
+        self.down = button("▼", w=180)
         self.up.clicked.connect(lambda: self._go(-1))
         self.down.clicked.connect(lambda: self._go(1))
+        cancel = button("취소", w=180)
+        cancel.clicked.connect(self.reject)
         nav.addWidget(self.up)
-        nav.addStretch(1)
         nav.addWidget(self.down)
+        nav.addStretch(1)
+        nav.addWidget(cancel)
         mid.addSpacing(GAP)
         mid.addLayout(nav)
         self.body.addLayout(mid, 1)
-        row = QHBoxLayout()
-        cancel = button("취소", w=280)
-        cancel.clicked.connect(self.reject)
-        row.addWidget(cancel)
-        row.addStretch(1)
-        self.body.addLayout(row)
         self.current = current
         self._fill()
 
@@ -195,7 +251,7 @@ class ChoiceDialog(TouchDialog):
 class NumpadDialog(TouchDialog):
     def __init__(self, parent, title: str, value: str = "", decimals: int = 1, lo: float | None = None,
                  hi: float | None = None, allow_negative=False, dots=False, password=False, max_len=12):
-        super().__init__(parent, 1040, 780)
+        super().__init__(parent, 960, 740)
         self.decimals, self.lo, self.hi = decimals, lo, hi
         self.dots = dots          # IP 주소처럼 점을 여러 번 쓸 수 있게
         self.password = password
@@ -210,20 +266,23 @@ class NumpadDialog(TouchDialog):
         if lo is not None and hi is not None:
             rng.append(f"범위 {lo:g} ~ {hi:g}")
         head.addWidget(label("  ".join(rng), "Muted"))
+        self.body.setContentsMargins(24, 14, 24, 14)
+        self.body.setSpacing(10)
         self.body.addLayout(head)
         self.display = QLineEdit()
         self.display.setReadOnly(True)
         self.display.setAlignment(Qt.AlignRight)
-        self.display.setStyleSheet("font-size: 44px;")
-        self.display.setFixedHeight(84)
+        self.display.setStyleSheet("font-size: 40px;")
+        self.display.setFixedHeight(70)
         self.body.addWidget(self.display)
-        self.err = label("", wrap=True)
-        self.err.setStyleSheet("color: #c62828;")
+        self.err = label("")
+        self.err.setStyleSheet("color: #c62828; font-size: 19px;")
+        self.err.setFixedHeight(24)
         self.body.addWidget(self.err)
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(GAP)
-        grid.setVerticalSpacing(14)
+        grid.setVerticalSpacing(12)
         keys = ["7", "8", "9", "4", "5", "6", "1", "2", "3"]
         for i, k in enumerate(keys):
             b = button(k, w=170)
@@ -247,14 +306,14 @@ class NumpadDialog(TouchDialog):
             bn.clicked.connect(lambda: self._key("-"))
             grid.addWidget(bn, 3, 2)
         side = QVBoxLayout()
-        side.setSpacing(14)
-        bs = button("⌫ 지우기", w=260)
+        side.setSpacing(12)
+        bs = button("⌫ 지우기", w=240)
         bs.clicked.connect(lambda: self._key("back"))
-        bc = button("모두 지우기", w=260)
+        bc = button("모두 지우기", w=240)
         bc.clicked.connect(lambda: self._key("clear"))
-        cancel = button("취소", w=260)
+        cancel = button("취소", w=240)
         cancel.clicked.connect(self.reject)
-        ok = button("입력", primary=True, w=260)
+        ok = button("입력", primary=True, w=240)
         ok.clicked.connect(self._ok)
         side.addWidget(bs)
         side.addWidget(bc)
@@ -263,7 +322,7 @@ class NumpadDialog(TouchDialog):
         side.addWidget(ok)
         row = QHBoxLayout()
         row.addLayout(grid)
-        row.addSpacing(40)
+        row.addSpacing(GAP)
         row.addLayout(side)
         self.body.addLayout(row, 1)
         self._show()
@@ -318,14 +377,14 @@ SYMBOL_ROWS = ["1234567890", "-_.()/+&#", "%,:@ml"]
 class KeyboardDialog(TouchDialog):
     """한글·영문·숫자 화면 키보드.
 
-    키는 115 × 100 px, 간격 12 px다. 한 줄에 10개를 놓아야 해서 장갑 규칙(118 px, 간격 30 px)보다 작다.
+    키는 88 × 100 px(약 14 × 16 mm), 간격 10 px다. 1024 폭에 한 줄 10개를 놓아야 해서 장갑 규칙(126 px, 간격 32 px)보다 작다.
     관리자만 품목 이름을 넣을 때 쓰므로 예외로 둔다. 불편하면 USB 키보드를 꽂아 바로 입력할 수 있다.
     """
 
-    KW, KH, KG = 115, 100, 12
+    KW, KH, KG = 88, 100, 10
 
     def __init__(self, parent, title: str, value: str = "", max_len: int = 20):
-        super().__init__(parent, 1270, 790)
+        super().__init__(parent, 1020, 760)
         self.max_len = max_len
         self.comp = HangulComposer(value)
         self.mode = "ko"
@@ -341,8 +400,8 @@ class KeyboardDialog(TouchDialog):
         self.body.setSpacing(10)
         self.body.addLayout(head)
         self.display = QLineEdit()
-        self.display.setStyleSheet("font-size: 36px;")
-        self.display.setFixedHeight(76)
+        self.display.setStyleSheet("font-size: 34px;")
+        self.display.setFixedHeight(66)
         self.display.textEdited.connect(self._typed)   # USB 키보드로 바로 칠 때
         self.body.addWidget(self.display)
 
@@ -356,7 +415,7 @@ class KeyboardDialog(TouchDialog):
             keys = []
             for _ in range(10):
                 b = button("", w=self.KW, h=self.KH)
-                b.setStyleSheet("font-size: 32px;")
+                b.setStyleSheet("font-size: 30px; padding: 0;")
                 b.clicked.connect(lambda _=False, b=b: self._press(b.text()))
                 row.addWidget(b)
                 keys.append(b)
@@ -368,16 +427,16 @@ class KeyboardDialog(TouchDialog):
         bottom = QHBoxLayout()
         bottom.setSpacing(self.KG)
         small = "font-size: 24px;"
-        self.b_shift = button("⇧ 쌍자음", w=200, h=self.KH)
+        self.b_shift = button("⇧ 쌍자음", w=170, h=self.KH)
         self.b_shift.setStyleSheet(small)
         self.b_shift.clicked.connect(self._toggle_shift)
-        self.b_mode = button("", w=200, h=self.KH)
+        self.b_mode = button("", w=170, h=self.KH)
         self.b_mode.setStyleSheet(small)
         self.b_mode.clicked.connect(self._next_mode)
-        b_space = button("띄어쓰기", w=320, h=self.KH)
+        b_space = button("띄어쓰기", w=300, h=self.KH)
         b_space.setStyleSheet(small)
         b_space.clicked.connect(lambda: self._press(" "))
-        b_back = button("⌫", w=160, h=self.KH)
+        b_back = button("⌫", w=150, h=self.KH)
         b_back.setStyleSheet("font-size: 34px;")
         b_back.clicked.connect(self._back)
         bottom.addWidget(self.b_shift)
@@ -388,9 +447,9 @@ class KeyboardDialog(TouchDialog):
         self.body.addLayout(bottom)
 
         last = QHBoxLayout()
-        cancel = button("취소", w=280)
+        cancel = button("취소", w=240)
         cancel.clicked.connect(self.reject)
-        ok = button("입력", primary=True, w=280)
+        ok = button("입력", primary=True, w=240)
         ok.clicked.connect(self._ok)
         last.addWidget(cancel)
         last.addStretch(1)
@@ -472,11 +531,16 @@ class ValueRow(QWidget):
         lay.setSpacing(GAP)
         left = QVBoxLayout()
         left.setSpacing(0)
-        left.addWidget(label(title))
+        left.addStretch(1)
+        left.addWidget(label(title, wrap=True))
         if note:
-            left.addWidget(label(note, "Muted"))
+            n = label(note, "Muted", wrap=True)
+            n.setStyleSheet("font-size: 16px;")
+            left.addWidget(n)
+        left.addStretch(1)
         lay.addLayout(left, 1)
-        self.btn = button("", w=330)
+        # −/+ 버튼이 있는 줄은 값 칸을 좁힌다 (1024 폭에 들어가게)
+        self.btn = in_box("", w=220 if step else 320, font=26)
         self.btn.clicked.connect(self.edit)
         self.btn.setEnabled(not readonly)
         lay.addWidget(self.btn)
@@ -578,20 +642,20 @@ def ask_password(parent, title="관리자 비밀번호") -> str | None:
 class RowButton(QPushButton):
     """누를 수 있는 목록 한 줄. 열마다 폭을 정한 글자 칸이 있다."""
 
-    def __init__(self, widths: list[int], height: int = TOUCH):
+    def __init__(self, widths: list[int], height: int = TOUCH, font: int = 24):
         super().__init__()
         self.setProperty("row", True)
         self.setCheckable(True)
         self.setFocusPolicy(Qt.NoFocus)
         self.setFixedHeight(height)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(20, 0, 12, 0)
-        lay.setSpacing(12)
+        lay.setContentsMargins(16, 0, 10, 0)
+        lay.setSpacing(10)
         self.cells: list[QLabel] = []
         for i, w in enumerate(widths):
             lb = QLabel()
             lb.setAttribute(Qt.WA_TransparentForMouseEvents)
-            lb.setStyleSheet("background: transparent; font-size: 24px;")
+            lb.setStyleSheet(f"background: transparent; font-size: {font}px;")
             if w > 0:
                 lb.setFixedWidth(w)
             lay.addWidget(lb, 0 if w > 0 else 1)
@@ -605,8 +669,8 @@ class RowButton(QPushButton):
 def header_row(titles: list[str], widths: list[int]) -> QWidget:
     w = QWidget()
     lay = QHBoxLayout(w)
-    lay.setContentsMargins(22, 0, 14, 0)
-    lay.setSpacing(12)
+    lay.setContentsMargins(18, 0, 12, 0)
+    lay.setSpacing(10)
     for t, width in zip(titles, widths):
         lb = label(t, "Muted")
         if width > 0:

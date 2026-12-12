@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 import cv2
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from roottech.storage import HistoryRow, period_start
@@ -15,8 +16,8 @@ from roottech.ui.context import AppContext
 from roottech.ui.imageview import ImageView
 from roottech.ui.style import GAP, TOUCH
 
-PER_PAGE = 4
-WIDTHS = [150, 0, 105, 105, 105, 105, 105, 90]
+PER_PAGE = 3
+WIDTHS = [115, 0, 80, 85, 70, 70, 60, 60]
 TITLES = ["일시", "품목", "가이드", "최대 외경", "높이", "입구", "전송", "이미지"]
 PERIODS = [("today", "오늘"), ("7d", "7일"), ("all", "전체")]
 
@@ -39,21 +40,21 @@ class HistoryScreen(QWidget):
         self.rows_data: list[HistoryRow] = []
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 12, 24, 12)
+        lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(8)
         top = QHBoxLayout()
         top.setSpacing(GAP)
         self.period_btns = {}
         for key, name in PERIODS:
-            b = W.button(name, w=150, checkable=True)
+            b = W.button(name, w=110, checkable=True)
             b.clicked.connect(lambda _=False, k=key: self._set_period(k))
             self.period_btns[key] = b
             top.addWidget(b)
-        self.b_prod = W.button("", w=300, checkable=True)
+        self.b_prod = W.button("", w=210, checkable=True)
         self.b_prod.clicked.connect(self._toggle_product)
         top.addWidget(self.b_prod)
         top.addStretch(1)
-        self.b_export = W.button("USB로 내보내기", w=280)
+        self.b_export = W.button("USB로\n내보내기", w=200)
         self.b_export.clicked.connect(self.export)
         top.addWidget(self.b_export)
         lay.addLayout(top)
@@ -65,14 +66,12 @@ class HistoryScreen(QWidget):
         col.addWidget(W.header_row(TITLES, WIDTHS))
         self.rows = []
         for _ in range(PER_PAGE):
-            b = W.RowButton(WIDTHS, height=TOUCH - 8)
+            b = W.RowButton(WIDTHS, height=TOUCH, font=20)
             b.setCheckable(False)
             b.clicked.connect(lambda _=False, b=b: self._open(b))
             col.addWidget(b)
             col.addSpacing(4)
             self.rows.append(b)
-        self.info = W.label("", "Muted")
-        col.addWidget(self.info)
         col.addStretch(1)
         mid.addLayout(col, 1)
         nav = QVBoxLayout()
@@ -80,7 +79,13 @@ class HistoryScreen(QWidget):
         self.b_down = W.button("▼", w=TOUCH)
         self.b_up.clicked.connect(lambda: self._go(-1))
         self.b_down.clicked.connect(lambda: self._go(1))
+        # 쪽 정보는 ▲ ▼ 사이에 둔다 (표 아래에 둘 높이가 없다)
+        self.info = W.label("", "Muted", wrap=True, align=Qt.AlignCenter)
+        self.info.setFixedWidth(TOUCH)
+        self.info.setStyleSheet("font-size: 17px;")
         nav.addWidget(self.b_up)
+        nav.addStretch(1)
+        nav.addWidget(self.info)
         nav.addStretch(1)
         nav.addWidget(self.b_down)
         mid.addLayout(nav)
@@ -133,7 +138,7 @@ class HistoryScreen(QWidget):
             else:
                 b.setVisible(False)
         n = len(self.rows_data)
-        self.info.setText(f"{self.page + 1} / {self._pages()} 쪽   {n}건   줄을 누르면 이미지와 값을 봅니다" if n
+        self.info.setText(f"{self.page + 1} / {self._pages()} 쪽\n{n}건\n\n줄을 누르면\n상세 보기" if n
                           else "기록이 없습니다")
         self.b_up.setEnabled(self.page > 0)
         self.b_down.setEnabled(self.page < self._pages() - 1)
@@ -177,9 +182,9 @@ class HistoryScreen(QWidget):
 
 class HistoryDetail(W.TouchDialog):
     def __init__(self, parent, ctx: AppContext, r: HistoryRow):
-        super().__init__(parent, 1200, 760)
+        super().__init__(parent, 1000, 740)
         lay = QHBoxLayout()
-        view = ImageView(460, 560)
+        view = ImageView(400, 560)
         img, ov = ctx.history.load_image(r.image)
         if img is not None:
             small = cv2.resize(img, (view.width(), int(img.shape[0] * view.width() / img.shape[1])),
@@ -205,7 +210,7 @@ class HistoryDetail(W.TouchDialog):
         sent = r.sent + (f"  {r.sent_value:.1f} mm  {r.sent_time}" if r.sent_value is not None and r.sent != "안 함" else "")
         info.addWidget(W.label(f"PLC 전송: {sent}", wrap=True))
         info.addStretch(1)
-        close = W.button("닫기", w=260)
+        close = W.button("닫기", w=240)
         close.clicked.connect(self.accept)
         h = QHBoxLayout()
         h.addStretch(1)

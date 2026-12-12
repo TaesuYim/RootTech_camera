@@ -297,6 +297,69 @@ class CalibrationStore:
         return (datetime.now() - t).days
 
 
+# ====================================================================== 알람 이력
+ALARM_FIELDS = ["일시", "구분", "내용"]
+
+
+@dataclass
+class AlarmRow:
+    time: datetime
+    kind: str          # "발생" | "복구" | "측정" | "전송" | "핀"
+    text: str
+
+
+class AlarmStore:
+    """alarms.csv: 장치 끊김·복구, 측정 실패, 기준 핀 실패, PLC 전송 실패를 시간순으로 남긴다.
+
+    충진기 HMI의 알람 이력과 같은 쓰임. 줄이 max_rows를 넘으면 오래된 것부터 지운다.
+    """
+
+    def __init__(self, data_dir: Path, max_rows: int = 2000):
+        self.path = data_dir / "alarms.csv"
+        self.max_rows = max_rows
+        self.rows: list[AlarmRow] = []
+        if self.path.exists():
+            with open(self.path, encoding="utf-8-sig", newline="") as f:
+                for d in csv.DictReader(f):
+                    try:
+                        self.rows.append(AlarmRow(datetime.strptime(d["일시"], "%Y-%m-%d %H:%M:%S"), d["구분"], d["내용"]))
+                    except (KeyError, ValueError):
+                        continue
+
+    def add(self, kind: str, text: str, when: datetime | None = None) -> AlarmRow:
+        row = AlarmRow((when or datetime.now()).replace(microsecond=0), kind, text)
+        self.rows.append(row)
+        if len(self.rows) > self.max_rows:
+            self.rows = self.rows[-self.max_rows:]
+            self._rewrite()
+        else:
+            new = not self.path.exists()
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.path, "a", encoding="utf-8-sig" if new else "utf-8", newline="") as f:
+                w = csv.writer(f)
+                if new:
+                    w.writerow(ALARM_FIELDS)
+                w.writerow([row.time.strftime("%Y-%m-%d %H:%M:%S"), row.kind, row.text])
+        return row
+
+    def _rewrite(self) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(ALARM_FIELDS)
+            for r in self.rows:
+                w.writerow([r.time.strftime("%Y-%m-%d %H:%M:%S"), r.kind, r.text])
+        os.replace(tmp, self.path)
+
+    def recent(self) -> list[AlarmRow]:
+        """새것부터."""
+        return self.rows[::-1]
+
+    def clear(self) -> None:
+        self.rows = []
+        self._rewrite()
+
+
 # ====================================================================== 관리자 비밀번호
 class AdminAuth:
     """숫자 4자리 비밀번호. PBKDF2 해시로 저장 (admin.yaml)."""

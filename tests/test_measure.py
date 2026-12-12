@@ -9,7 +9,9 @@ from roottech.measure.silhouette import MeasureSettings, measure
 def settings():
     # 기본 설정만 쓴다 (이 PC의 app.local.yaml 시험 값에 영향받지 않게)
     from roottech.config import read_yaml
-    return MeasureSettings.from_config(read_yaml(AppConfig().base_path)["measure"])
+    cfg = dict(read_yaml(AppConfig().base_path)["measure"])
+    cfg["pin_check"] = "block"          # 핀 확인 동작도 함께 시험
+    return MeasureSettings.from_config(cfg)
 
 
 @pytest.fixture
@@ -90,3 +92,11 @@ def test_top_cut_measures_diameter(cam, settings):
     img[:1500, mid - 30:mid + 30] = 0   # 위 끝까지 닿는 긴 목
     r = measure(img, settings)
     assert r.ok and r.top_cut and r.height is None and r.neck_d is None and r.max_od is not None
+
+
+def test_pin_check_off(cam, settings):
+    """핀 확인을 끄면 핀이 없어도 측정하고 pin은 None."""
+    from dataclasses import replace
+    cam.pin_shift_px = 50
+    r = measure(cam.grab(), replace(settings, pin_check="off"))
+    assert r.ok and r.pin is None

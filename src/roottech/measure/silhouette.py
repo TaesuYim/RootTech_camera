@@ -90,6 +90,9 @@ class MeasureSettings:
     pin_block_pct: float = 0.5
     pin_warn_px: float = 2.0
     pin_block_px: float = 5.0
+    # 측정마다 기준 핀 확인: "off"(안 함, 기본) | "warn"(결과만 표시) | "block"(차단이면 PLC 전송 막음).
+    # 핀은 셋업 때 기준을 잡는 용도이고 모든 측정에 필요한 것은 아니다 (2026-12-12 사용자 결정)
+    pin_check: str = "off"
     # wall 모델 (calibrate_wall 결과)
     scale_model: str = "fixed"           # "fixed" | "wall"
     focal_px: float = 0.0                # 유효 초점거리 (화소)
@@ -267,7 +270,7 @@ def measure(img: np.ndarray, s: MeasureSettings) -> MeasureResult:
     if img.ndim != 2:
         img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     thr = threshold(img)
-    pin = check_pin(img, s, thr)
+    pin = check_pin(img, s, thr) if s.pin_check != "off" else None
 
     c0, c1 = s.container_cols_px
     bottom_row = int(s.row_of(s.ignore_bottom_mm))

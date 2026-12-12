@@ -65,3 +65,15 @@ def test_admin(tmp_path):
     assert "1234" not in (tmp_path / "admin.yaml").read_text()
     with pytest.raises(ValueError):
         a.set_password("12a4")
+
+
+def test_alarm_store(tmp_path):
+    from roottech.storage import AlarmStore
+    a = AlarmStore(tmp_path, max_rows=3)
+    for i in range(5):
+        a.add("발생", f"알람 {i}")
+    assert [r.text for r in a.recent()] == ["알람 4", "알람 3", "알람 2"]
+    b = AlarmStore(tmp_path, max_rows=3)          # 다시 읽어도 같다
+    assert [r.text for r in b.recent()] == ["알람 4", "알람 3", "알람 2"]
+    b.clear()
+    assert AlarmStore(tmp_path).rows == []

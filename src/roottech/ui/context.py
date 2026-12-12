@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from roottech.config import AppConfig
 from roottech.measure.silhouette import MeasureSettings
-from roottech.storage import AdminAuth, CalibrationStore, HistoryStore, ListStore, ProductStore
+from roottech.storage import AdminAuth, AlarmStore, CalibrationStore, HistoryStore, ListStore, ProductStore
 from roottech.ui.workers import DeviceWorker, DevState, PlcWorker, start_in_thread
 
 log = logging.getLogger(__name__)
@@ -20,6 +20,7 @@ class AppContext(QObject):
     device_changed = Signal()            # 장치 상태가 바뀜
     plc_values = Signal(dict)
     notice = Signal(str)
+    alarms_changed = Signal()
 
     def __init__(self, config: AppConfig, start_workers: bool = True):
         super().__init__()
@@ -30,6 +31,7 @@ class AppContext(QObject):
         self.calib = CalibrationStore(data)
         self.formulations = ListStore(data / "formulations.yaml")
         self.admin = AdminAuth(data)
+        self.alarms = AlarmStore(data)
         self.unlocked = False
         self.lock_timer = QTimer(self, singleShot=True)
         self.lock_timer.timeout.connect(self.lock)
@@ -48,6 +50,8 @@ class AppContext(QObject):
         self.dev.notice.connect(self.notice)
         self.plc.state.connect(lambda s: self._set_state("plc", s))
         self.plc.values.connect(self._on_plc_values)
+        self.dev.measured.connect(self._alarm_measured)
+        self.plc.written.connect(self._alarm_written)
         self.threads = []
         if start_workers:
             self.threads = [start_in_thread(self.dev, "device"), start_in_thread(self.plc, "plc")]
@@ -74,9 +78,38 @@ class AppContext(QObject):
         return int(p.exposure_us if p and p.exposure_us else self.config["camera"]["exposure_us"])
 
     # ---- 상태
+    NAMES = {"camera": "카메라", "light": "조명", "plc": "PLC"}
+
     def _set_state(self, key: str, s: DevState):
+        prev = self.states.get(key)
         self.states[key] = s
+        checking = prev is not None and prev.text == "확인 중"
+        name = self.NAMES.get(key, key)
+        if s.state == "bad" and (prev is None or prev.state != "bad" or checking):
+            self.alarm("발생", f"{name} {s.text}: {s.detail or s.text}")
+        elif s.state == "warn" and (prev is None or prev.state != "warn"):
+            self.alarm("경고", f"{name} {s.text}: {s.detail or s.text}")
+        elif s.state in ("ok", "sim") and prev is not None and prev.state == "bad" and not checking:
+            self.alarm("복구", f"{name} {s.text}")
         self.device_changed.emit()
+
+    # ---- 알람 이력
+    def alarm(self, kind: str, text: str) -> None:
+        try:
+            self.alarms.add(kind, text[:200])
+        except OSError as e:
+            log.warning("알람 저장 실패: %s", e)
+        self.alarms_changed.emit()
+
+    def _alarm_measured(self, res, _img):
+        if not res.ok:
+            self.alarm("측정", f"측정 실패: {res.message}")
+        elif res.pin is not None and res.pin.status == "block":
+            self.alarm("핀", f"기준 핀 확인 실패 ({res.pin.message})")
+
+    def _alarm_written(self, ok: bool, msg: str, _back):
+        if not ok:
+            self.alarm("전송", f"PLC 전송 실패: {msg}")
 
     def _on_plc_values(self, vals: dict):
         self.plc_vals = vals

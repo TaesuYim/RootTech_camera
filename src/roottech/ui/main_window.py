@@ -1,4 +1,7 @@
-"""주 창: 상태 바(64) + 본문(616) + 탭 바(120). docs/UI_설계.md 3장."""
+"""주 창 1024×768: 탭 바(위, 132) + 본문(584) + 상태 바(아래, 52). docs/UI_설계.md 3장.
+
+모양은 충진기 HMI와 맞춘다: 위쪽 검은 입체 탭, 선택한 탭은 주황, 회색 점무늬 바탕.
+"""
 
 from __future__ import annotations
 
@@ -22,8 +25,8 @@ class StatusBar(QWidget):
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setFixedHeight(STATUS_H)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 0, 8, 0)
-        lay.setSpacing(8)
+        lay.setContentsMargins(10, 0, 4, 0)
+        lay.setSpacing(6)
         self.product = QLabel()
         self.product.setStyleSheet("font-weight: bold;")
         lay.addWidget(self.product, 1)
@@ -31,16 +34,16 @@ class StatusBar(QWidget):
         for key, name in (("camera", "카메라"), ("light", "조명"), ("plc", "PLC")):
             b = W.button(name, h=STATUS_H - 4)
             b.setMinimumWidth(60)
-            b.setFixedWidth(200 if key != "plc" else 250)
+            b.setFixedWidth(180 if key != "plc" else 220)
             b.clicked.connect(lambda _=False, k=key, n=name: self._explain(k, n))
             self.dev_btns[key] = (b, name)
             lay.addWidget(b)
         self.clock = QLabel()
-        self.clock.setFixedWidth(90)
+        self.clock.setFixedWidth(64)
         self.clock.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.clock)
         self.lock_btn = W.button("", h=STATUS_H - 4)
-        self.lock_btn.setFixedWidth(150)
+        self.lock_btn.setFixedWidth(120)
         self.lock_btn.clicked.connect(on_lock)
         lay.addWidget(self.lock_btn)
         ctx.device_changed.connect(self.refresh)
@@ -88,11 +91,12 @@ class IdleFilter(QObject):
 
 
 class MainWindow(QMainWindow):
-    TABS = [("run", "운전", False), ("products", "품목", False), ("calibration", "보정", True),
-            ("settings", "설정", True), ("history", "이력", False)]
+    TABS = [("run", "운전 화면", False), ("products", "품목 설정", False), ("calibration", "보정", True),
+            ("settings", "설정", True), ("history", "측정 이력", False), ("alarms", "알람 이력", False)]
 
     def __init__(self, ctx: AppContext):
         super().__init__()
+        from roottech.ui.screens.alarms import AlarmScreen
         from roottech.ui.screens.calibration import CalibrationScreen
         from roottech.ui.screens.history import HistoryScreen
         from roottech.ui.screens.products import ProductsScreen
@@ -101,14 +105,28 @@ class MainWindow(QMainWindow):
 
         self.ctx = ctx
         self.setWindowTitle("RootTech 용기 측정")
-        central = QWidget()
+        central = W.DottedBackground()
         central.setObjectName("Body")
         self.setCentralWidget(central)
         lay = QVBoxLayout(central)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        self.status = StatusBar(ctx, self.toggle_lock)
-        lay.addWidget(self.status)
+
+        bar = QWidget()
+        bar.setObjectName("TabBar")
+        bar.setAttribute(Qt.WA_StyledBackground, True)
+        bar.setFixedHeight(TABBAR_H)
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(4, 0, 4, 0)
+        bl.setSpacing(4)
+        self.tab_btns = {}
+        for key, name, locked in self.TABS:
+            b = W.button(name, checkable=True, h=TABBAR_H - 6)
+            b.setProperty("tab", True)
+            b.clicked.connect(lambda _=False, k=key: self.go(k))
+            self.tab_btns[key] = (b, name, locked)
+            bl.addWidget(b)
+        lay.addWidget(bar)
 
         self.stack = QStackedWidget()
         self.screens = {
@@ -117,24 +135,13 @@ class MainWindow(QMainWindow):
             "calibration": CalibrationScreen(ctx),
             "settings": SettingsScreen(ctx),
             "history": HistoryScreen(ctx),
+            "alarms": AlarmScreen(ctx),
         }
         for s in self.screens.values():
             self.stack.addWidget(s)
         lay.addWidget(self.stack, 1)
-
-        bar = QWidget()
-        bar.setFixedHeight(TABBAR_H)
-        bl = QHBoxLayout(bar)
-        bl.setContentsMargins(0, 0, 0, 0)
-        bl.setSpacing(0)
-        self.tab_btns = {}
-        for key, name, locked in self.TABS:
-            b = W.button(name, checkable=True, h=TABBAR_H)
-            b.setProperty("tab", True)
-            b.clicked.connect(lambda _=False, k=key: self.go(k))
-            self.tab_btns[key] = (b, name, locked)
-            bl.addWidget(b)
-        lay.addWidget(bar)
+        self.status = StatusBar(ctx, self.toggle_lock)
+        lay.addWidget(self.status)
 
         ctx.lock_changed.connect(self._on_lock_changed)
         self._on_lock_changed(ctx.unlocked)
@@ -158,7 +165,7 @@ class MainWindow(QMainWindow):
 
     def _on_lock_changed(self, unlocked: bool):
         for k, (b, name, locked) in self.tab_btns.items():
-            b.setText(f"{name} (잠금)" if locked and not unlocked else name)
+            b.setText(f"🔒 {name}" if locked and not unlocked else name)
         if not unlocked and getattr(self, "current", "run") in ("calibration", "settings"):
             self.go("run")
 

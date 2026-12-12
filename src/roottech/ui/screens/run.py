@@ -13,7 +13,7 @@ from roottech.storage import HistoryRow, new_record_id
 from roottech.ui import widgets as W
 from roottech.ui.context import AppContext
 from roottech.ui.imageview import CurvePlot, ImageView, overlay_dict, roi_overlay
-from roottech.ui.style import BAD, MUTED, OK, WARN
+from roottech.ui.style import BAD, BODY_H, GAP, MUTED, OK, TOUCH, WARN
 
 # 상태
 IDLE, MEASURING, DONE, FAILED, SENDING, SENT, SEND_FAILED = (
@@ -35,53 +35,79 @@ class RunScreen(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        self.view = ImageView(515, 616)
+        self.view = ImageView(430, BODY_H)
         lay.addWidget(self.view)
 
         right = QVBoxLayout()
-        right.setContentsMargins(26, 12, 26, 12)
-        right.setSpacing(4)
+        right.setContentsMargins(12, 6, 12, 4)
+        right.setSpacing(6)
+
+        # ---- 위: 제품 No.(누르면 품목 바꾸기) · 제품명 · 가이드 현재위치 (충진기 HMI 운전 화면과 같은 배치)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        self.b_no = W.in_box("", w=130, h=TOUCH, font=24)
+        self.b_no.clicked.connect(self.pick_product)
+        top.addWidget(self.b_no)
+        name_col = QVBoxLayout()
+        name_col.setSpacing(0)
+        name_col.addWidget(W.name_tag("제품명", h=36))
+        self.name_box = W.label("", "InBoxLabel", align=Qt.AlignCenter)
+        self.name_box.setFixedHeight(TOUCH - 36)
+        name_col.addWidget(self.name_box)
+        top.addLayout(name_col, 1)
+        guide_col = QVBoxLayout()
+        guide_col.setSpacing(0)
+        self.guide_tag = W.name_tag("가이드 현재위치", blue=True, w=200, h=36)
+        guide_col.addWidget(self.guide_tag)
+        self.guide_box = W.out_box("-", w=200, h=TOUCH - 36)
+        guide_col.addWidget(self.guide_box)
+        top.addLayout(guide_col)
+        right.addLayout(top)
+
+        # ---- 가운데: 측정값 표 (검은 칸 = 읽기 전용)
         grid = QGridLayout()
-        grid.setHorizontalSpacing(16)
-        grid.setVerticalSpacing(0)
+        grid.setSpacing(0)
+        RH = 36
+        for c, (t, w) in enumerate((("측정 항목", 180), ("측정값 (mm)", 0), ("기준", 95), ("차이", 95))):
+            grid.addWidget(W.cell(t, head=True, w=w or None, h=RH), 0, c)
         self.vals = {}
         rows = [("guide_d", "가이드 지름"), ("max_od", "최대 외경"), ("height", "전체 높이"), ("neck_d", "입구 지름")]
-        for i, (key, name) in enumerate(rows):
-            n = W.label(name)
-            n.setStyleSheet("font-size: 24px;")
-            v = W.label("-", "Value" if key == "guide_d" else "ValueSmall", align=Qt.AlignRight | Qt.AlignVCenter)
-            v.setMinimumWidth(260)
-            note = W.label("", "Muted")
-            grid.addWidget(n, i, 0)
-            grid.addWidget(v, i, 1)
-            grid.addWidget(note, i, 2)
-            self.vals[key] = (v, note)
-        grid.setColumnStretch(2, 1)
+        for i, (key, name) in enumerate(rows, start=1):
+            n = W.cell(name, w=180, h=RH)
+            if key == "guide_d":
+                n.setText("가이드 지름(전송)")
+                n.setStyleSheet("background: #ffe082; font-weight: bold;")
+            v = W.out_box("-", h=RH)
+            v.setStyleSheet("font-size: 28px;")
+            ref = W.cell("", w=95, h=RH)
+            diff = W.cell("", w=95, h=RH)
+            for c, wdg in enumerate((n, v, ref, diff)):
+                grid.addWidget(wdg, i, c)
+            self.vals[key] = (v, ref, diff)
+        grid.addWidget(W.cell("기준 핀", w=180, h=RH), 5, 0)
+        self.pin_label = W.cell("-", h=RH, align=Qt.AlignLeft | Qt.AlignVCenter)
+        grid.addWidget(self.pin_label, 5, 1, 1, 3)
+        grid.setColumnStretch(1, 1)
         right.addLayout(grid)
-        line = QFrame()
-        line.setFrameShape(QFrame.HLine)
-        line.setStyleSheet("color: #c5cbd3;")
-        right.addWidget(line)
-        self.pin_label = W.label("기준 핀  -")
-        self.guide_label = W.label("가이드 현재 위치  -")
-        self.status_label = W.label("", wrap=True)
-        self.status_label.setStyleSheet("font-size: 24px; font-weight: bold;")
-        self.status_label.setMinimumHeight(66)
-        right.addWidget(self.pin_label)
-        right.addWidget(self.guide_label)
+
+        self.status_label = W.label("", "StatusLine", wrap=True)
+        self.status_label.setFixedHeight(48)
         right.addWidget(self.status_label)
         right.addStretch(1)
+
+        # ---- 아래: 버튼 (측정은 노란 기능 버튼)
         btns = QHBoxLayout()
-        btns.setSpacing(30)
-        self.b_measure = W.button("측정", primary=True, h=130)
-        self.b_send = W.button("PLC 전송", h=130)
-        self.b_curve = W.button("곡선 보기", h=130)
+        btns.setSpacing(GAP)
+        self.b_measure = W.button("측정", primary=True)
+        self.b_send = W.button("PLC 전송")
+        self.b_curve = W.button("곡선 보기")
         for b in (self.b_measure, self.b_send, self.b_curve):
-            b.setStyleSheet("font-size: 30px;")
+            b.setStyleSheet("font-size: 27px;")
             btns.addWidget(b)
         right.addLayout(btns)
         self.reason = W.label("", "Muted", wrap=True)
-        self.reason.setMinimumHeight(30)
+        self.reason.setFixedHeight(24)
+        self.reason.setStyleSheet("font-size: 17px;")
         right.addWidget(self.reason)
         lay.addLayout(right, 1)
 
@@ -98,6 +124,7 @@ class RunScreen(QWidget):
         self.guide_timer = QTimer(self, interval=200)
         self.guide_timer.timeout.connect(self._check_guide)
         self._set_state(IDLE, "용기를 벽과 옆 스토퍼에 붙여 놓고 [측정]을 누르세요")
+        self._show_values()
 
     # ------------------------------------------------------------------ 화면 전환
     def set_active(self, on: bool):
@@ -109,7 +136,7 @@ class RunScreen(QWidget):
     def _set_state(self, state: str, text: str, color: str | None = None):
         self.state = state
         self.status_label.setText(f"상태: {text}")
-        self.status_label.setStyleSheet(f"font-size: 24px; font-weight: bold; color: {color or '#1b1b1b'};")
+        self.status_label.setStyleSheet(f"color: {color or '#101010'};")
         live = state in (IDLE, FAILED)
         if self.active:
             self.ctx.dev.req_live.emit(live, False)
@@ -123,7 +150,8 @@ class RunScreen(QWidget):
             return "측정이 성공해야 보낼 수 있습니다"
         if r.low_for_guide or r.guide_d is None:
             return f"용기가 가이드 높이({self.ctx.config['measure']['guide_height_mm']:g} mm)보다 낮아 보낼 값이 없습니다"
-        if r.pin is None or r.pin.status == "block":
+        if (r.pin is not None and r.pin.status == "block"
+                and self.ctx.measure_settings().pin_check == "block"):
             return "기준 핀 확인 실패: 관리자에게 보정을 요청하세요"
         if self.ctx.states["plc"].state not in ("ok", "sim"):
             return "PLC가 연결되어 있지 않습니다"
@@ -176,9 +204,9 @@ class RunScreen(QWidget):
         self._save_record(res, img, ov)
         if res.low_for_guide:
             self._set_state(DONE, "측정 완료. 용기가 가이드 높이보다 낮아 PLC로 보낼 값이 없습니다", WARN)
-        elif res.pin.status == "block":
+        elif res.pin is not None and res.pin.status == "block":
             self._set_state(DONE, "기준 핀 확인 실패. 관리자에게 보정을 요청하세요", BAD)
-        elif res.pin.status == "warn":
+        elif res.pin is not None and res.pin.status == "warn":
             self._set_state(DONE, "측정 완료 (기준 핀: 보정 권장). 값을 확인하고 전송하세요", WARN)
         else:
             self._set_state(DONE, "측정 완료. 값을 확인하고 전송하세요")
@@ -186,25 +214,46 @@ class RunScreen(QWidget):
     def _show_values(self):
         r = self.result
         p = self.ctx.products.current
+        self.b_no.setText(f"제품 No.\n{p.no}" if p else "제품 No.\n-")
+        self.name_box.setText(p.name if p else "품목 선택 안 됨")
         refs = {"max_od": p.ref_max_od if p else None, "height": p.ref_height if p else None,
                 "neck_d": p.ref_neck if p else None}
-        for key, (v, note) in self.vals.items():
+        for key, (v, ref_c, diff_c) in self.vals.items():
             val = getattr(r, key) if r is not None and r.ok else None
-            v.setText("-" if val is None else f"{val:.1f} mm")
+            v.setText("-" if val is None else f"{val:.1f}")
+            ref = refs.get(key)
             if key == "guide_d":
                 gh = self.ctx.config["measure"]["guide_height_mm"]
-                note.setText(f"높이 {gh:g} mm, 전송값" if not (r and r.ok and r.low_for_guide) else "용기가 낮음")
-            elif refs.get(key) is not None:
-                ref = refs[key]
-                note.setText(f"기준 {ref:.1f}  {val - ref:+.1f}" if val is not None else f"기준 {ref:.1f}")
+                ref_c.setText(f"높이 {gh:g}")
+                low = r is not None and r.ok and r.low_for_guide
+                diff_c.setText("용기 낮음" if low else "")
             else:
-                note.setText("")
+                ref_c.setText("-" if ref is None else f"{ref:.1f}")
+                diff_c.setText(f"{val - ref:+.1f}" if val is not None and ref is not None else "")
         if r is not None and r.pin is not None:
             color = {"ok": OK, "warn": WARN, "block": BAD}[r.pin.status]
-            self.pin_label.setText(f"기준 핀  <b style='color:{color}'>{r.pin.label}</b>  "
+            self.pin_label.setText(f"<b style='color:{color}'>{r.pin.label}</b>  "
                                    f"<span style='color:{MUTED}'>({r.pin.message})</span>")
         else:
-            self.pin_label.setText("기준 핀  -")
+            off = self.ctx.measure_settings().pin_check == "off"
+            self.pin_label.setText(f"<span style='color:{MUTED}'>확인 안 함 (설정 → 측정)</span>" if off else "-")
+
+    def pick_product(self):
+        """제품 No. 칸을 누르면 번호를 받아 품목을 바꾼다 (충진기 HMI와 같은 방법)."""
+        if self.state in (MEASURING, SENDING):
+            return
+        cur = self.ctx.products.current
+        no = W.ask_number(self, "제품 No. (1~100)", cur.no if cur else None, decimals=0, lo=1, hi=100)
+        if no is None:
+            return
+        no = int(no)
+        if no not in self.ctx.products.products:
+            W.message(self, "제품 No.", f"{no}번 품목이 없습니다. [품목 설정]에서 먼저 만드세요.")
+            return
+        self.ctx.products.select(no)
+        self.ctx.product_changed.emit()
+        p = self.ctx.products.current
+        self.ctx.notice.emit(f"품목 {p.no} {p.name}(으)로 운전합니다")
 
     def _save_record(self, res: MeasureResult, img, ov: dict):
         p = self.ctx.products.current
@@ -270,10 +319,13 @@ class RunScreen(QWidget):
     def _on_plc_values(self, vals: dict):
         g = vals.get("guide_pos")
         auto = vals.get("guide_auto")
-        txt = "가이드 현재 위치  " + ("-" if g is None else f"<b>{g:.1f} mm</b>") + "  <span style='color:#666'>(PLC에서 읽음)</span>"
-        if auto is not None:
-            txt += "   자동선택 " + ("<b>켜짐</b>" if auto == 1 else f"<b style='color:{BAD}'>꺼짐</b>")
-        self.guide_label.setText(txt)
+        self.guide_box.setText("-" if g is None else f"{g:.1f}")
+        if auto == 0:
+            self.guide_tag.setText("가이드 · 수동선택")
+            self.guide_tag.setStyleSheet(f"color: {BAD}; font-weight: bold;")
+        else:
+            self.guide_tag.setText("가이드 현재위치")
+            self.guide_tag.setStyleSheet("")
         self._update_buttons()
 
     def _check_guide(self):
@@ -299,7 +351,7 @@ class RunScreen(QWidget):
         r = self.result
         if not r or not r.ok:
             return
-        d = W.TouchDialog(self, 1200, 760)
+        d = W.TouchDialog(self, 1000, 740)
         d.body.addWidget(W.label("높이별 지름 곡선", "Title"))
         d.body.addWidget(CurvePlot(r.profile_h, r.profile_d, r.guide_h if r.guide_d is not None else None), 1)
         row = QHBoxLayout()

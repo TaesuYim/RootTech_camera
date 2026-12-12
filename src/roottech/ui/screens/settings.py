@@ -14,7 +14,7 @@ from roottech.ui.style import GAP
 
 
 class Section(QWidget):
-    """설정 한 묶음: 제목 + 값 칸·버튼 줄 최대 4개 (118 px 줄이 본문 높이에 4개까지 들어간다).
+    """설정 한 묶음: 제목 + 값 칸·버튼 줄 최대 4개 (126 px 줄이 본문 높이 584에 4개까지 들어간다).
 
     save_key가 있으면 왼쪽 [저장] 버튼이 이 묶음의 값을 app.local.yaml의 그 섹션에 저장한다.
     """
@@ -24,9 +24,11 @@ class Section(QWidget):
         self.save_key, self.before = save_key, before
         self.lay = QVBoxLayout(self)
         self.lay.setContentsMargins(0, 0, 0, 0)
-        self.lay.setSpacing(10)
+        self.lay.setSpacing(6)
         head = QHBoxLayout()
-        head.addWidget(W.label(title, "Title"))
+        t = W.label(title, "Title")
+        t.setFixedHeight(30)
+        head.addWidget(t)
         self.note = W.label("", "Muted")
         head.addWidget(self.note, 1)
         self.saved = W.label("", "Muted")
@@ -52,21 +54,21 @@ class SettingsScreen(QWidget):
         super().__init__()
         self.ctx = ctx
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(20, 14, 20, 14)
-        lay.setSpacing(GAP)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(24)
         nav = QVBoxLayout()
         grid = QGridLayout()
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(16)
         self.nav_btns = {}
         for i, (key, name) in enumerate(self.SECTIONS):
-            b = W.button(name, w=150, checkable=True)
+            b = W.button(name, w=130, checkable=True)
             b.clicked.connect(lambda _=False, k=key: self.show_section(k))
             grid.addWidget(b, i // 2, i % 2)
             self.nav_btns[key] = b
         nav.addLayout(grid)
         nav.addStretch(1)
-        self.b_save = W.button("저장", primary=True, w=316)
+        self.b_save = W.button("저장", primary=True, w=2 * 130 + 16)
         self.b_save.clicked.connect(self.save)
         nav.addWidget(self.b_save)
         lay.addLayout(nav)
@@ -196,7 +198,7 @@ class SettingsScreen(QWidget):
         sec.note.setText(f"  맵 {c['map']} ({info})")
         row = QHBoxLayout()
         row.setSpacing(GAP)
-        test = W.button("연결 시험", w=260)
+        test = W.button("연결 시험", w=220)
         test.clicked.connect(self._plc_test)
         row.addWidget(test)
         self.plc_msg = W.label(self.ctx.states["plc"].detail, wrap=True)
@@ -217,8 +219,9 @@ class SettingsScreen(QWidget):
         sec = Section("측정", "measure")
         sec.add("guide_height_mm", W.ValueRow("가이드 높이", "number", c["guide_height_mm"], unit="mm", lo=5, hi=150,
                                               step=1, note="가이드가 용기를 잡는 높이 (업체 답 전 임시 30)"))
-        sec.add("pin_warn_pct", W.ValueRow("기준 핀 경고", "number", c["pin_warn_pct"], unit="%", decimals=3, lo=0.01, hi=5))
-        sec.add("pin_block_pct", W.ValueRow("기준 핀 차단", "number", c["pin_block_pct"], unit="%", decimals=3, lo=0.01, hi=10))
+        sec.add("pin_check", W.ValueRow("측정마다 기준 핀 확인", "choice", c.get("pin_check", "off"),
+                                        options=[("안 함", "off"), ("결과만 표시", "warn"), ("실패면 전송 막음", "block")],
+                                        note="핀은 셋업 때 기준용. 경고·차단 기준(%)은 app.yaml"))
         sec.add("image_keep", W.ValueRow("이미지 보관 건수", "number", int(c["image_keep"]), decimals=0, lo=10, hi=5000, step=50))
         sec.lay.addStretch(1)
         return sec
@@ -230,8 +233,8 @@ class SettingsScreen(QWidget):
         sec.lay.addWidget(self.form_list)
         row = QHBoxLayout()
         row.setSpacing(GAP)
-        add = W.button("추가", w=220)
-        rm = W.button("지우기", w=220)
+        add = W.button("추가", w=200)
+        rm = W.button("지우기", w=200)
         row.addWidget(add)
         row.addWidget(rm)
         row.addStretch(1)
@@ -282,8 +285,8 @@ class SettingsScreen(QWidget):
 
         row = QHBoxLayout()
         row.setSpacing(GAP)
-        pw = W.button("관리자 비밀번호 변경", w=360)
-        quit_b = W.button("프로그램 종료", danger=True, w=300)
+        pw = W.button("관리자 비밀번호\n변경", w=260)
+        quit_b = W.button("프로그램 종료", danger=True, w=260)
         row.addWidget(pw)
         row.addStretch(1)
         row.addWidget(quit_b)

@@ -13,7 +13,7 @@ from roottech.measure.silhouette import calibrate_wall, check_pin
 from roottech.ui import widgets as W
 from roottech.ui.context import AppContext
 from roottech.ui.imageview import ImageView, roi_overlay
-from roottech.ui.style import GAP
+from roottech.ui.style import BODY_H, GAP
 
 
 class CalibrationScreen(QWidget):
@@ -24,12 +24,12 @@ class CalibrationScreen(QWidget):
         self.best_sharp = 0.0
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        self.view = ImageView(515, 616)
+        self.view = ImageView(430, BODY_H)
         self.view.center_line = True
         lay.addWidget(self.view)
 
         right = QVBoxLayout()
-        right.setContentsMargins(26, 12, 26, 12)
+        right.setContentsMargins(16, 8, 16, 8)
         right.setSpacing(8)
         head = QHBoxLayout()
         head.addWidget(W.label("설치 보조 — 선명도", "Title"))
@@ -42,7 +42,7 @@ class CalibrationScreen(QWidget):
         right.addSpacing(10)
         right.addWidget(W.label("기준 핀", "Title"))
         self.pin_info = W.label("[핀 확인]을 누르면 지금 영상에서 핀을 찾습니다", "Muted", wrap=True)
-        self.pin_info.setMinimumHeight(60)
+        self.pin_info.setMinimumHeight(56)
         right.addWidget(self.pin_info)
         row = QHBoxLayout()
         row.setSpacing(GAP)
