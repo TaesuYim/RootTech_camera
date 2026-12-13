@@ -20,6 +20,7 @@ camera:
   rotate: 90                     # 영상 회전(도, 시계 방향). 카메라를 세로로 설치하므로 90 또는 270
   preview_fps: 4
   grab_timeout_ms: 1000
+  fresh_skip: 3                  # 측정 촬영 때 버퍼를 비운 뒤 버릴 프레임 수 (노출 변경이 2프레임 늦게 반영됨, 2026-12-13)
 
 light:
   kind: mock                     # mock: 가짜 컨트롤러 / dps: 실제 DPS-0212
@@ -63,4 +64,8 @@ measure:
   pin_block_pct: 0.5             # 차단. 거리 2 mm ≈ 0.5 %
   pin_warn_px: 2.0               # 핀 위치 차이 경고
   pin_block_px: 5.0              # 차단
+  # --- 원근 보정 모델. 보정 결과(calibration.yaml)의 scale_model이 있으면 그 값을 쓴다 ---
+  # center: 기준 봉과 용기 중심이 같은 깊이 (2026-12-13 현장 배치, docs/보정_지그_설계.md 8.6장)
+  center_depth: rod              # rod: 측정마다 봉 폭으로 깊이를 구함(봉이 항상 보여야 함) | fixed: 보정 때 깊이
+  focal_px: 0.0                  # 유효 초점거리(화소). 0이면 공칭 12 mm / 3.45 µm. center 모델은 공칭값이면 충분
   image_keep: 200                # 보관할 측정 이미지 수

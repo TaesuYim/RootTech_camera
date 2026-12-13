@@ -100,3 +100,63 @@ def test_pin_check_off(cam, settings):
     cam.pin_shift_px = 50
     r = measure(cam.grab(), replace(settings, pin_check="off"))
     assert r.ok and r.pin is None
+
+
+def _center_image(rod, cont, f=3600.0, zc=404.0, bias=0.0, width=2448, height=2048, top=400):
+    """봉(왼쪽)과 용기 중심이 같은 깊이 zc인 원근 실루엣 영상. rod/cont = (중심 X mm, 지름 mm).
+
+    bias: 윤곽이 양쪽으로 바깥에 치우친 양 (화소, 반사·흐림 흉내).
+    """
+    import numpy as np
+    u0 = width / 2
+    img = np.full((height, width), 220.0, dtype=np.float32)
+    cols = np.arange(width, dtype=np.float32)
+    for (x, d), r0 in ((rod, 0), (cont, top)):
+        xl, xr = _cyl_edges(x, d / 2, f, zc + d / 2, u0)   # _cyl_edges는 뒷면 깊이를 받는다
+        xl, xr = xl - bias, xr + bias
+        cover = np.clip(np.minimum(cols + 1, xr) - np.maximum(cols, xl), 0, 1)
+        img[r0:] = np.minimum(img[r0:], 220.0 - 200.0 * cover)
+    return img.astype(np.uint8)
+
+
+@pytest.fixture
+def center_settings():
+    return MeasureSettings(scale_model="center", center_depth="rod", pin_diameter_mm=10.0,
+                           pin_roi_px=(150, 450, 600, 1400), container_cols_px=(700, 2448),
+                           mm_per_px=0.11, base_row_px=2057, ignore_bottom_mm=10.0)
+
+
+@pytest.mark.parametrize("bias", [0.0, 0.4])
+@pytest.mark.parametrize("focal", [3600.0, 0.0])     # 0 = 공칭 3478 px (실제 3600과 3 % 다름)
+def test_center_model_calibrate_and_measure(center_settings, bias, focal):
+    """봉 Ø10 + 기준 용기 하나로 중심 깊이와 윤곽 치우침을 구하고, 다른 지름·다른 깊이에서도 바르게 잰다.
+
+    초점거리가 3 % 틀려도 깊이만 같은 비율로 바뀌고 지름은 맞아야 한다.
+    """
+    from dataclasses import replace
+    from roottech.measure.silhouette import NOMINAL_FOCAL_PX, calibrate_center
+    s0 = replace(center_settings, focal_px=focal)
+    k = (focal or NOMINAL_FOCAL_PX) / 3600.0
+    rod = (-110.0, 10.0)
+    c = calibrate_center(_center_image(rod, (20.0, 75.0), bias=bias), s0, 75.0)
+    assert c.center_z_mm == pytest.approx(404.0 * k, abs=1.0)
+    assert c.edge_bias_px == pytest.approx(bias, abs=0.2)   # F 오차 일부를 흡수하는 맞춤 값
+    s = replace(s0, **c.values())
+    for d, x, zc in ((100.0, 30.0, 404.0), (40.0, 0.0, 404.0), (60.0, 10.0, 395.0)):
+        r = measure(_center_image(rod, (x, d), zc=zc, bias=bias), s)
+        assert r.ok, r.message
+        assert r.max_od == pytest.approx(d, abs=0.1)
+        assert r.depth_mm == pytest.approx(zc * k, abs=1.0)      # 측정마다 봉으로 깊이를 따라간다
+    # 같은 보정값으로 깊이를 고정하면(fixed) 봉 없이도 같은 깊이의 용기는 맞게 잰다
+    img = _center_image(rod, (20.0, 80.0), bias=bias)
+    img[:, 150:450] = 220
+    r = measure(img, replace(s, center_depth="fixed"))
+    assert r.ok and r.max_od == pytest.approx(80.0, abs=0.1)
+
+
+def test_center_model_rod_missing(center_settings):
+    """봉으로 깊이를 구하는데 봉이 없으면 측정 실패 (rod)."""
+    img = _center_image((-110.0, 10.0), (20.0, 75.0))
+    img[:, 150:450] = 220
+    r = measure(img, center_settings)
+    assert not r.ok and r.error == "rod"

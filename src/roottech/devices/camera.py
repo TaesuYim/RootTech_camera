@@ -107,7 +107,7 @@ class SimCamera:
     def set_gain(self, db: float) -> None:
         self.gain_db = db
 
-    def grab(self) -> np.ndarray:
+    def grab(self, fresh: bool = False) -> np.ndarray:
         if not self._opened or self.fail:
             raise CameraError("카메라가 응답하지 않습니다 (모의)")
         key = (self.index, self.present, self.offset_mm, self.pin_shift_px, self.mm_per_px, self.base_row)
@@ -167,12 +167,14 @@ class MvsCamera:
     """
 
     def __init__(self, serial: str = "", lib_dir: str = "/opt/MVS/lib",
-                 import_dir: str = "/opt/MVS/Samples/64/Python/MvImport", rotate: int = 90, timeout_ms: int = 1000):
+                 import_dir: str = "/opt/MVS/Samples/64/Python/MvImport", rotate: int = 90, timeout_ms: int = 1000,
+                 fresh_skip: int = 3):
         self.serial = serial
         self.lib_dir = lib_dir
         self.import_dir = import_dir
         self.rotate = rotate
         self.timeout_ms = timeout_ms
+        self.fresh_skip = fresh_skip
         self._cam = None
         self._mod = None
         self._lock = threading.Lock()
@@ -221,6 +223,9 @@ class MvsCamera:
             cam.MV_CC_SetEnumValueByString("TriggerMode", "Off")
             cam.MV_CC_SetEnumValueByString("ExposureAuto", "Off")
             cam.MV_CC_SetEnumValueByString("GainAuto", "Off")
+            # 연속 촬영이라 SDK 버퍼에 프레임이 쌓인다. 가장 새 프레임만 받는다 (2026-12-13: 쌓인 옛 프레임을
+            # 받아 노출을 바꾼 뒤에도 한두 장 늦게 반영되는 것을 확인)
+            cam.MV_CC_SetGrabStrategy(mvs.MV_GrabStrategy_LatestImagesOnly)
             _check(cam.MV_CC_StartGrabbing(), "촬영 시작")
         except CameraError:
             cam.MV_CC_CloseDevice()
@@ -247,26 +252,39 @@ class MvsCamera:
         if self._cam is not None:
             _check(self._cam.MV_CC_SetFloatValue("Gain", float(db)), "게인 설정")
 
-    def grab(self) -> np.ndarray:
-        mvs = self._mod
+    def grab(self, fresh: bool = False) -> np.ndarray:
+        """영상 한 장. fresh면 버퍼를 비우고 fresh_skip장을 버린 뒤 다음 프레임을 준다.
+
+        측정처럼 조명·노출을 바꾼 직후나 용기를 놓은 직후의 영상이 필요할 때 쓴다.
+        2026-12-13 실측: 버퍼를 비운 뒤에도 2프레임(약 16 ms씩)은 이전 노출로 나오고 3번째부터 반영된다.
+        """
         with self._lock:
             if self._cam is None:
                 raise CameraError("카메라가 연결되어 있지 않습니다")
-            frame = mvs.MV_FRAME_OUT()
-            ctypes.memset(ctypes.byref(frame), 0, ctypes.sizeof(frame))
-            ret = self._cam.MV_CC_GetImageBuffer(frame, self.timeout_ms)
-            if ret != 0:
-                raise CameraError(f"영상을 받지 못했습니다 (0x{ret & 0xFFFFFFFF:08X})")
-            try:
-                fi = frame.stFrameInfo
-                w, h = fi.nWidth, fi.nHeight
-                n = w * h
-                buf = (ctypes.c_ubyte * n).from_address(ctypes.addressof(frame.pBufAddr.contents))
-                img = np.frombuffer(buf, dtype=np.uint8, count=n).reshape(h, w).copy()
-            finally:
-                self._cam.MV_CC_FreeImageBuffer(frame)
+            if fresh:
+                self._cam.MV_CC_ClearImageBuffer()
+                for _ in range(self.fresh_skip):
+                    self._get_frame()
+            img = self._get_frame()
         k = {0: 0, 90: -1, 180: 2, 270: 1}.get(self.rotate % 360, 0)   # 시계 방향 회전
         return np.ascontiguousarray(np.rot90(img, k)) if k else img
+
+    def _get_frame(self) -> np.ndarray:
+        mvs = self._mod
+        frame = mvs.MV_FRAME_OUT()
+        ctypes.memset(ctypes.byref(frame), 0, ctypes.sizeof(frame))
+        ret = self._cam.MV_CC_GetImageBuffer(frame, self.timeout_ms)
+        if ret != 0:
+            raise CameraError(f"영상을 받지 못했습니다 (0x{ret & 0xFFFFFFFF:08X})")
+        try:
+            fi = frame.stFrameInfo
+            w, h = fi.nWidth, fi.nHeight
+            n = w * h
+            buf = (ctypes.c_ubyte * n).from_address(ctypes.addressof(frame.pBufAddr.contents))
+            img = np.frombuffer(buf, dtype=np.uint8, count=n).reshape(h, w).copy()
+        finally:
+            self._cam.MV_CC_FreeImageBuffer(frame)
+        return img
 
 
 def _check(ret: int, what: str) -> None:
@@ -291,5 +309,6 @@ def create_camera(cfg: dict, measure_cfg: dict):
     if kind == "mvs":
         return MvsCamera(serial=str(cfg.get("serial", "") or ""), lib_dir=cfg.get("mvs_lib_dir", "/opt/MVS/lib"),
                          import_dir=cfg.get("mvs_import_dir", "/opt/MVS/Samples/64/Python/MvImport"),
-                         rotate=int(cfg.get("rotate", 90)), timeout_ms=int(cfg.get("grab_timeout_ms", 1000)))
+                         rotate=int(cfg.get("rotate", 90)), timeout_ms=int(cfg.get("grab_timeout_ms", 1000)),
+                         fresh_skip=int(cfg.get("fresh_skip", 3)))
     raise ValueError(f"camera.kind는 sim / mvs: {kind}")

@@ -1,7 +1,8 @@
 """보정 화면 (관리자, docs/UI_설계.md 6장).
 
 지금 되는 것: 설치 보조(기준선, 선명도, 측정 영역 상자), 기준 핀 확인·등록,
-기준 용기 보정(핀 + 지름을 아는 용기 → wall 모델, docs/보정_지그_설계.md 8.3장), 보정 이력.
+기준 용기 보정(기준 봉 + 지름을 아는 용기, 중심이 같은 깊이 → center 모델,
+docs/보정_지그_설계.md 8.6장), 보정 이력.
 카메라 내부 보정(체커보드)은 아직 없다.
 """
 
@@ -9,7 +10,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from roottech.measure.silhouette import calibrate_wall, check_pin
+from roottech.measure.silhouette import calibrate_center, check_pin
 from roottech.ui import widgets as W
 from roottech.ui.context import AppContext
 from roottech.ui.imageview import ImageView, roi_overlay
@@ -143,27 +144,31 @@ class CalibrationScreen(QWidget):
         if d is None:
             return
         try:
-            c = calibrate_wall(img, s, float(d))
+            c = calibrate_center(img, s, float(d))
         except ValueError as e:
             W.message(self, "기준 용기 보정", str(e))
             return
         if not W.confirm(self, "기준 용기 보정",
-                         (f"초점거리 {s.focal_px:.0f} px는 그대로 두고 용기 Ø{float(d):g} mm로 뒷면 거리를 다시 구합니다.\n"
-                          if s.focal_px > 0 else f"핀 Ø{s.pin_diameter_mm:g} mm와 용기 Ø{float(d):g} mm로 보정합니다.\n") +
-                         f"핀 {c.pin_width_px:.2f} px, 용기 {c.cont_width_px:.1f} px (행 {c.rows[0]}~{c.rows[1]})\n"
-                         f"→ 초점거리 {c.focal_px:.0f} px, 뒷면까지 {c.wall_z_mm:.1f} mm\n\n"
-                         "용기 뒷면이 조명면에 닿아 있어야 합니다. 핀 위치·크기도 지금 영상으로 다시 등록합니다."):
+                         f"봉 Ø{s.pin_diameter_mm:g} mm와 용기 Ø{float(d):g} mm로 보정합니다.\n"
+                         f"봉 {c.pin_width_px:.2f} px, 용기 {c.cont_width_px:.1f} px (행 {c.rows[0]}~{c.rows[1]})\n"
+                         f"→ 중심 깊이 {c.center_z_mm:.1f} mm, 윤곽 치우침 {c.edge_bias_px:+.2f} px\n\n"
+                         "용기 중심이 봉과 같은 센터 라인에 있어야 합니다. 봉 위치·크기도 지금 영상으로 다시 등록합니다."):
             return
-        self.ctx.calib.set("기준 용기 보정", c.values(), note=f"용기 {float(d):g} mm, 핀 {s.pin_diameter_mm:g} mm")
+        self.ctx.calib.set("기준 용기 보정", c.values(), note=f"용기 {float(d):g} mm, 봉 {s.pin_diameter_mm:g} mm")
         self.ctx.apply_config()
         self.pin_check()
         self._show_log()
 
     def _show_log(self):
         s = self.ctx.measure_settings()
-        self.model_info.setText(
-            f"원근 보정 사용 중: 초점거리 {s.focal_px:.0f} px, 뒷면까지 {s.wall_z_mm:.1f} mm" if s.scale_model == "wall"
-            else f"고정 배율 {s.mm_per_px:g} mm/px (보정 전). 핀과 지름을 아는 용기를 조명면에 붙이고 누르세요")
+        if s.scale_model == "center":
+            how = "측정마다 봉으로 거리" if s.center_depth == "rod" else "보정 때 거리"
+            text = f"원근 보정(센터 라인) 사용 중: 중심 깊이 {s.center_z_mm:.1f} mm, 윤곽 치우침 {s.edge_bias_px:+.2f} px, {how}"
+        elif s.scale_model == "wall":
+            text = f"옛 배치 보정(뒷면 기준) 사용 중: 뒷면까지 {s.wall_z_mm:.1f} mm. 새 배치는 다시 보정하세요"
+        else:
+            text = f"고정 배율 {s.mm_per_px:g} mm/px (보정 전). 지름을 아는 용기를 봉과 같은 센터 라인에 놓고 누르세요"
+        self.model_info.setText(text)
         days = self.ctx.calib.days_since_last()
         lines = [f"마지막 보정 뒤 {days}일" if days is not None else "보정 기록 없음"]
         for e in self.ctx.calib.log[-3:][::-1]:

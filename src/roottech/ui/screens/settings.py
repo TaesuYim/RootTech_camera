@@ -222,6 +222,9 @@ class SettingsScreen(QWidget):
         sec.add("pin_check", W.ValueRow("측정마다 기준 핀 확인", "choice", c.get("pin_check", "off"),
                                         options=[("안 함", "off"), ("결과만 표시", "warn"), ("실패면 전송 막음", "block")],
                                         note="핀은 셋업 때 기준용. 경고·차단 기준(%)은 app.yaml"))
+        sec.add("center_depth", W.ValueRow("용기 거리 구하는 방법", "choice", c.get("center_depth", "rod"),
+                                           options=[("측정마다 기준 봉", "rod"), ("보정 때 값", "fixed")],
+                                           note="봉이 항상 화면에 보이면 '측정마다 기준 봉' (카메라가 밀려도 따라감)"))
         sec.add("image_keep", W.ValueRow("이미지 보관 건수", "number", int(c["image_keep"]), decimals=0, lo=10, hi=5000, step=50))
         sec.lay.addStretch(1)
         return sec

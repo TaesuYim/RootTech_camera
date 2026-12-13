@@ -181,7 +181,7 @@ class DeviceWorker(QObject):
             return
         try:
             self.camera.set_exposure(float(exposure_us))
-            img = self.camera.grab()
+            img = self.camera.grab(fresh=True)      # 버퍼에 쌓인 옛 프레임(용기 놓기 전, 옛 노출)을 쓰지 않게
         except CameraError as e:
             self.camera.close()
             self.camera_state.emit(DevState("bad", "끊김", str(e)))

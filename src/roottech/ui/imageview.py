@@ -39,7 +39,7 @@ def roi_overlay(settings) -> dict:
     """측정에 쓰는 영역 상자 (영상 좌표). 미리보기에 겹쳐 그린다."""
     c0, c1 = settings.container_cols_px
     d = {"container_box": [c0, c1, 0, int(settings.row_of(settings.ignore_bottom_mm))]}
-    if settings.pin_check != "off":
+    if settings.pin_check != "off" or (settings.scale_model == "center" and settings.center_depth == "rod"):
         d["pin_roi"] = list(settings.pin_roi_px)
     return d
 
