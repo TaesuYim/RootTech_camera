@@ -46,10 +46,12 @@ class DpsLight:
     def connected(self) -> bool:
         return self._ser is not None
 
-    def open(self, level: int, turn_on: bool = True) -> None:
-        """시작 순서 (통신정리 6장): 포트 열기 → :V → :R → :L → :O.
+    def open(self, level: int, turn_on: bool | None = True) -> None:
+        """시작 순서 (통신정리 6장): 포트 열기 → :V → :R → :L → :O(turn_on=True) 또는 :F(False).
+        None이면 켜기·끄기를 보내지 않는다 (상태를 모르게 됨).
         전원을 켜면 EEPROM 값(지금 0)으로 시작하므로 밝기는 반드시 보낸다."""
         self.close()
+        self.is_on = None
         try:
             self._ser = self._factory()
         except Exception as e:
@@ -61,8 +63,10 @@ class DpsLight:
             self.version = self.read_version()
             self.read_level()
             self.set_level(level)
-            if turn_on:
+            if turn_on is True:
                 self.on()
+            elif turn_on is False:
+                self.off()
         except LightError:
             self.close()
             raise

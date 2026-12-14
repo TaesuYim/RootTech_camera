@@ -107,7 +107,7 @@ class ListStore:
 # ====================================================================== 이력
 HISTORY_FIELDS = [
     "id", "일시", "품목번호", "품목명", "가이드높이", "가이드지름", "최대외경", "전체높이", "입구지름",
-    "기준핀", "기준핀편차", "전송", "전송값", "전송시각", "이미지",
+    "충진속도", "기준핀", "기준핀편차", "전송", "전송값", "전송항목", "전송시각", "이미지",
 ]
 
 
@@ -125,9 +125,11 @@ class HistoryRow:
     pin: str
     pin_dev: float | None
     sent: str = "안 함"             # "안 함" | "성공" | "실패: ..."
-    sent_value: float | None = None
+    sent_value: float | None = None  # 가이드 지름 전송값 (D2100)
     sent_time: str = ""
     image: str = ""
+    fill_speeds: str = ""            # 충진 속도 1·2·3차 임시 계산값 "200/100/50" (2026-12-14)
+    sent_items: str = ""             # 써서 확인한 주소 "D2100 D2006 D2010 D2012"
 
     def to_csv(self) -> dict:
         f = lambda v: "" if v is None else f"{v:.2f}"
@@ -135,9 +137,9 @@ class HistoryRow:
             "id": self.id, "일시": self.time.strftime("%Y-%m-%d %H:%M:%S"),
             "품목번호": "" if self.product_no is None else self.product_no, "품목명": self.product_name,
             "가이드높이": f(self.guide_h), "가이드지름": f(self.guide_d), "최대외경": f(self.max_od),
-            "전체높이": f(self.height), "입구지름": f(self.neck_d), "기준핀": self.pin,
-            "기준핀편차": f(self.pin_dev), "전송": self.sent, "전송값": f(self.sent_value),
-            "전송시각": self.sent_time, "이미지": self.image,
+            "전체높이": f(self.height), "입구지름": f(self.neck_d), "충진속도": self.fill_speeds,
+            "기준핀": self.pin, "기준핀편차": f(self.pin_dev), "전송": self.sent, "전송값": f(self.sent_value),
+            "전송항목": self.sent_items, "전송시각": self.sent_time, "이미지": self.image,
         }
 
     @classmethod
@@ -149,6 +151,7 @@ class HistoryRow:
             guide_h=g("가이드높이"), guide_d=g("가이드지름"), max_od=g("최대외경"), height=g("전체높이"),
             neck_d=g("입구지름"), pin=d.get("기준핀", ""), pin_dev=g("기준핀편차"), sent=d.get("전송", ""),
             sent_value=g("전송값"), sent_time=d.get("전송시각", ""), image=d.get("이미지", ""),
+            fill_speeds=d.get("충진속도") or "", sent_items=d.get("전송항목") or "",
         )
 
 
@@ -187,6 +190,12 @@ class HistoryStore:
         path = self._file(row.time)
         if not path.exists():
             self._write_file(path, [row])
+            return
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            header = next(csv.reader(f), [])
+        if header != HISTORY_FIELDS:
+            # 열이 바뀌기 전 파일: 새 열 순서로 통째로 다시 쓴다
+            self._write_file(path, self._read_file(path) + [row])
             return
         with open(path, "a", encoding="utf-8", newline="") as f:
             csv.DictWriter(f, fieldnames=HISTORY_FIELDS).writerow(row.to_csv())

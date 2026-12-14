@@ -91,7 +91,7 @@ class PlcClient:
         if self.mode == "real" and item.assumed:
             return f"{item.addr}는 주소가 업체 확인 전 가정값이라 실제 PLC에 쓰지 않습니다"
         if self.mode == "real" and item.assumed_scale:
-            return (f"{item.addr}의 배율·형식이 업체 확인 전 가정값이라 실제 PLC에 쓰지 않습니다. "
+            return (f"{item.addr}의 배율·형식이 업체 확인 전 가정이라 실제 PLC에 안 씁니다. "
                     "업체 답을 받아 plc_map.yaml의 assumed_scale을 지우면 쓸 수 있습니다")
         return None
 

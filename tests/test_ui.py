@@ -15,9 +15,12 @@ def app_env(tmp_path, plc_sim, qtbot, monkeypatch):
     cfg_dir = tmp_path / "config"
     cfg_dir.mkdir()
     shutil.copy(REPO_ROOT / "config" / "app.yaml", cfg_dir / "app.yaml")
+    # 기본 설정은 실제 장치라 테스트는 모의 카메라·모의 조명·PLC 시뮬레이터를 지정한다
     write_yaml(cfg_dir / "app.local.yaml", {
         "data_dir": str(tmp_path / "data"),
-        "plc": {"host": host, "port": port, "map": str(REPO_ROOT / "config" / "plc_map.yaml"), "poll_s": 0.1},
+        "camera": {"kind": "sim"},
+        "light": {"kind": "mock"},
+        "plc": {"mode": "sim", "host": host, "port": port, "map": str(REPO_ROOT / "config" / "plc_map.yaml"), "poll_s": 0.1},
     })
     # 대화 상자는 뜨지 않게: 확인은 항상 "예"
     monkeypatch.setattr(W, "confirm", lambda *a, **k: True)
@@ -46,14 +49,103 @@ def test_measure_and_send(qtbot, app_env):
     qtbot.waitUntil(lambda: run.state == "측정 완료", timeout=5000)
     assert run.result.guide_d == pytest.approx(52.3, abs=0.05)
     assert run.b_send.isEnabled()
+    s1, s2, s3 = run.fill.speeds                # 충진 속도 3단계 (임시 계산)
+    assert s1 == 200 and s3 < s2 < 100
+    assert run.fill_val.text() == run.fill.text()
     run.send()
     qtbot.waitUntil(lambda: run.state == "전송 완료", timeout=5000)
     assert sim.get("container_od") == pytest.approx(52.3)
+    assert [sim.get(k) for k in ("rise1_speed", "rise2_speed", "rise3_speed")] == [s1, s2, s3]
     qtbot.waitUntil(lambda: "가이드 도달" in run.status_label.text(), timeout=8000)
     rows = ctx.history.query()
     assert rows[0].sent == "성공" and rows[0].sent_value == pytest.approx(52.3)
+    assert rows[0].sent_items == "D2100 D2006 D2010 D2012" and rows[0].fill_speeds == f"{s1}/{s2}/{s3}"
     assert rows[0].image and (ctx.history.img_dir / rows[0].image).exists()
     assert sim.requests(fc=6) == []
+    qtbot.waitUntil(lambda: run.fill_cur.text() == f"PLC {s1}·{s2}·{s3}", timeout=3000)   # 다시 읽은 PLC 값
+
+
+def test_send_guide_only_when_fill_blocked(qtbot, app_env, monkeypatch):
+    """충진 속도만 막히면(업체가 D2100만 허용한 경우) 가이드 지름만 보내고 그 사실을 알린다."""
+    win, ctx, sim = app_env
+    run = win.screens["run"]
+    wait_plc(qtbot, ctx)
+    orig = ctx.plc.write_block_reason
+    monkeypatch.setattr(ctx.plc, "write_block_reason",
+                        lambda key: "D2006의 배율이 가정값이라 쓰지 않습니다. 업체 답을 받으면" if key.startswith("rise") else orig(key))
+    texts = []
+    monkeypatch.setattr(W, "confirm", lambda _p, _t, text, **k: texts.append(text) or True)
+    run.start_measure()
+    qtbot.waitUntil(lambda: run.state == "측정 완료", timeout=5000)
+    assert run.b_send.isEnabled() and "충진 속도는 보내지 않음" in run.reason.text()
+    run.send()
+    qtbot.waitUntil(lambda: run.state == "전송 완료", timeout=5000)
+    assert "D2100" in texts[0] and "충진 속도는 보내지 않음" in texts[0]
+    assert sim.get("rise1_speed") == 200 and sim.get("rise3_speed") == 50   # 시작값 그대로
+    assert ctx.history.query()[0].sent_items == "D2100"
+
+
+def test_send_stops_on_failure(qtbot, app_env):
+    """중간 항목(2차 속도)에서 PLC가 쓰기를 거부하면 멈추고 앞의 항목 수를 알린다."""
+    win, ctx, sim = app_env
+    run = win.screens["run"]
+    wait_plc(qtbot, ctx)
+    sim.set_reject_write("rise2_speed")
+    run.start_measure()
+    qtbot.waitUntil(lambda: run.state == "측정 완료", timeout=5000)
+    run.send()
+    qtbot.waitUntil(lambda: run.state == "전송 실패", timeout=5000)
+    assert "2차 충진 속도" in run.status_label.text() and "앞의 2개" in run.status_label.text()
+    assert run.b_send.text() == "다시 전송"
+    assert sim.get("rise3_speed") == 50                              # 실패 뒤로는 쓰지 않음
+    r = ctx.history.query()[0]
+    assert r.sent.startswith("실패") and r.sent_items == "D2100 D2006"
+
+
+def test_light_starts_off_and_toggles(qtbot, app_env):
+    """시작하면 조명은 꺼짐. 운전 화면 버튼으로 켜고 끈다. 측정하면 저절로 켜진다."""
+    win, ctx, _ = app_env
+    run = win.screens["run"]
+    qtbot.waitUntil(lambda: ctx.states["light"].on is False, timeout=5000)
+    fake = ctx.dev.light.fake
+    assert not fake.on and fake.sent[-1] == ":F1"
+    assert run.b_light.text() == "조명 켜기" and not run.b_light.isChecked()
+    assert "꺼짐" in win.status.dev_btns["light"][0].text()
+    run.toggle_light()
+    qtbot.waitUntil(lambda: ctx.states["light"].on is True, timeout=3000)
+    assert fake.on and fake.level == ctx.light_level()
+    assert run.b_light.text() == "조명 끄기" and run.b_light.isChecked()
+    assert "켜짐" in win.status.dev_btns["light"][0].text()
+    run.start_measure()                  # 켜 둔 조명은 측정 뒤에도 켜 둔다
+    qtbot.waitUntil(lambda: run.state == "측정 완료", timeout=5000)
+    assert fake.on and ctx.states["light"].on is True
+    run.toggle_light()
+    qtbot.waitUntil(lambda: ctx.states["light"].on is False, timeout=3000)
+    assert not fake.on
+    n = len(fake.sent)
+    run.start_measure()                  # 꺼져 있으면 찍는 동안만 켜고 다시 끈다
+    qtbot.waitUntil(lambda: run.state == "측정 완료", timeout=5000)
+    assert ":O1" in fake.sent[n:] and fake.sent[-1] == ":F1"
+    assert not fake.on and ctx.states["light"].on is False
+    assert run.b_light.text() == "조명 켜기"
+
+
+def test_settings_hide_dummies(qtbot, app_env):
+    """모의 장치를 고르는 칸은 모의 장치를 쓰고 있을 때만 보인다."""
+    win, ctx, _ = app_env
+    ctx.unlock()
+    win.go("settings")
+    st = win.screens["settings"]
+    assert "kind" in st.pages["camera"].rows and "kind" in st.pages["light"].rows and "mode" in st.pages["plc"].rows
+    saved = {k: ctx.config[k].get(key) for k, key in (("camera", "kind"), ("light", "kind"), ("plc", "mode"))}
+    ctx.config["camera"]["kind"], ctx.config["light"]["kind"], ctx.config["plc"]["mode"] = "mvs", "dps", "real"
+    try:
+        st.build()
+        assert "kind" not in st.pages["camera"].rows and "kind" not in st.pages["light"].rows
+        assert "mode" not in st.pages["plc"].rows and "host" in st.pages["plc"].rows
+    finally:
+        ctx.config["camera"]["kind"], ctx.config["light"]["kind"], ctx.config["plc"]["mode"] = (
+            saved["camera"], saved["light"], saved["plc"])
 
 
 def test_send_blocked_in_real_mode(qtbot, app_env):
@@ -177,3 +269,16 @@ def test_alarm_on_failed_measure(qtbot, app_env):
     assert any(a.kind == "측정" and "용기가 없습니다" in a.text for a in ctx.alarms.rows)
     win.go("alarms")
     assert "측정" in win.screens["alarms"].cells[0][1].text()
+
+
+def test_device_state_handled_in_ui_thread(qtbot, app_env, monkeypatch):
+    """장치 상태는 UI 스레드에서 바꾼다 (람다로 연결하면 작업 스레드에서 실행되던 문제)."""
+    import threading
+    _, ctx, _ = app_env
+    seen = []
+    orig = ctx._set_state
+    monkeypatch.setattr(ctx, "_set_state", lambda key, s: (seen.append((key, threading.current_thread())), orig(key, s)))
+    ctx.dev.req_light.emit("off", None)
+    ctx.plc.req_test.emit()
+    qtbot.waitUntil(lambda: {"light", "plc"} <= {k for k, _ in seen}, timeout=3000)
+    assert all(t is threading.main_thread() for _, t in seen)

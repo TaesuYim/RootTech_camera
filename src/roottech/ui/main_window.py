@@ -14,7 +14,7 @@ from roottech.ui import widgets as W
 from roottech.ui.context import AppContext
 from roottech.ui.style import BAD, OK, SIM, STATUS_H, TABBAR_H, WARN
 
-COLORS = {"ok": OK, "bad": BAD, "warn": WARN, "sim": SIM}
+COLORS = {"ok": OK, "bad": BAD, "warn": WARN, "sim": SIM, "off": "#d0d0d0"}   # off: 조명 꺼짐 (회색, 오류 아님)
 
 
 class StatusBar(QWidget):

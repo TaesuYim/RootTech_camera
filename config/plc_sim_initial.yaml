@@ -3,3 +3,11 @@ guide_pos: 50.0
 guide_auto: 1
 model_no: 1
 container_od: 50.0
+# 피스톤: 실제 충진기 PLC에서 읽은 값 (2026-12-14)
+fill_down_pos: 1500
+fill_down_speed: 300
+rise1_pos: 1000
+rise1_speed: 200
+rise2_pos: 500
+rise2_speed: 100
+rise3_speed: 50

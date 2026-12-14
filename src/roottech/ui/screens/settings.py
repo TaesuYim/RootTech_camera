@@ -130,10 +130,14 @@ class SettingsScreen(QWidget):
         if sec is not None and ("조명" in text or "밝기" in text):
             sec.note.setText("  " + text)
 
+    # 모의 장치(모의 카메라·모의 조명·PLC 시뮬레이터)는 고르는 칸을 숨긴다 (2026-12-14 사용자: 이제 쓸 일이 거의 없음).
+    # 테스트·개발에서는 config/app.local.yaml에 적어 쓴다. 모의 장치를 쓰고 있을 때만 칸을 보여 실제 장치로 되돌릴 수 있게 한다.
     def _camera(self, c):
         sec = Section("카메라", "camera")
-        sec.add("kind", W.ValueRow("카메라 종류", "choice", c["kind"],
-                                   options=[("Hikrobot (MVS SDK)", "mvs"), ("모의 (가짜 용기 영상)", "sim")]))
+        if c["kind"] != "mvs":
+            sec.add("kind", W.ValueRow("카메라 종류", "choice", c["kind"],
+                                       options=[("Hikrobot (MVS SDK)", "mvs"), ("모의 (개발용)", "sim")],
+                                       note="모의 카메라를 쓰는 중입니다"))
         sec.add("exposure_us", W.ValueRow("노출 시간", "number", c["exposure_us"], unit="µs", decimals=0,
                                           lo=20, hi=1000000, step=500))
         sec.add("gain_db", W.ValueRow("게인", "number", c["gain_db"], unit="dB", decimals=1, lo=0, hi=24, step=1))
@@ -145,8 +149,10 @@ class SettingsScreen(QWidget):
     def _light(self, c):
         sec = Section("조명", "light")
         limit = int(c["level_limit"])
-        sec.add("kind", W.ValueRow("조명 컨트롤러", "choice", c["kind"],
-                                   options=[("DPS-0212 (RS-232)", "dps"), ("모의", "mock")]))
+        if c["kind"] != "dps":
+            sec.add("kind", W.ValueRow("조명 컨트롤러", "choice", c["kind"],
+                                       options=[("DPS-0212 (RS-232)", "dps"), ("모의 (개발용)", "mock")],
+                                       note="모의 조명을 쓰는 중입니다"))
         ports = sorted(glob.glob("/dev/serial/by-id/*"))
         opts = [(_port_label(p), p) for p in ports]
         if c["port"] not in ports:
@@ -178,18 +184,20 @@ class SettingsScreen(QWidget):
 
     def _plc(self, c):
         def before(vals):
-            if vals["mode"] == "real" and self.ctx.config["plc"]["mode"] != "real":
+            if vals.get("mode") == "real" and self.ctx.config["plc"]["mode"] != "real":
                 return W.confirm(self, "실제 충진기 PLC",
                                  "실제 충진기 PLC에 연결합니다.\n\n주소 맵에서 배율·주소가 가정인 항목(지금 D2100 포함)은 "
                                  "업체 확인 전까지 쓰지 않습니다.", ok_text="연결")
             return True
 
         sec = Section("PLC", "plc", before)
-        sec.add("mode", W.ValueRow("연결 대상", "choice", c["mode"],
-                                   options=[("시뮬레이터", "sim"), ("실제 충진기 PLC", "real")]))
+        if c["mode"] != "real":
+            sec.add("mode", W.ValueRow("연결 대상", "choice", c["mode"],
+                                       options=[("실제 충진기 PLC", "real"), ("시뮬레이터 (개발용)", "sim")],
+                                       note="시뮬레이터에 연결하는 중입니다"))
         sec.add("host", W.ValueRow("IP 주소", "ip", c["host"]))
         sec.add("port", W.ValueRow("포트", "number", int(c["port"]), decimals=0, lo=1, hi=65535,
-                                   note="시뮬레이터 5020, 실제 PLC 502"))
+                                   note="충진기 PLC는 502"))
         try:
             m = load_plc_map(self.ctx.config.resolve_path(c["map"]))
             info = f"국번 {m.conversion.unit_id}, d_offset {m.conversion.d_offset}, {m.conversion.word_order}"

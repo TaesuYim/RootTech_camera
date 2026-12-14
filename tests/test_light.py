@@ -17,6 +17,18 @@ def test_startup_sequence():
     assert light.version == "1.7" and light.level == 150 and light.is_on and fake.on
 
 
+def test_startup_off():
+    """프로그램 시작: 꺼진 채로 연다 (:O 대신 :F)."""
+    light = create_light({"kind": "mock"})        # 다시 열 수 있는 가짜 포트
+    fake = light.fake
+    fake.on = True                       # 지난번에 켜 둔 채로 끝났어도
+    light.open(150, turn_on=False)
+    assert fake.sent == [":V", ":R11", ":L1150", ":F1"]
+    assert light.is_on is False and not fake.on
+    light.open(150, turn_on=None)        # None: 켜기·끄기를 보내지 않음 → 상태 모름
+    assert fake.sent[-1] == ":L1150" and light.is_on is None
+
+
 def test_three_digits():
     light, fake = make()
     light.open(50)

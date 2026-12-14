@@ -42,6 +42,28 @@ def test_history_add_update_query(tmp_path):
     assert "가이드지름" in text.decode("utf-8-sig").splitlines()[0]
 
 
+def test_history_old_header_rewritten(tmp_path):
+    """충진속도·전송항목 열이 생기기 전 파일에 새 줄을 더하면 새 열 순서로 다시 쓴다."""
+    import csv
+    from roottech.storage import HISTORY_FIELDS
+    h = HistoryStore(tmp_path)
+    now = datetime.now().replace(microsecond=0)
+    old = row(now - timedelta(seconds=5))
+    path = tmp_path / "history" / f"{now:%Y-%m}.csv"
+    old_fields = [f for f in HISTORY_FIELDS if f not in ("충진속도", "전송항목")]
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=old_fields)
+        w.writeheader()
+        w.writerow({k: v for k, v in old.to_csv().items() if k in old_fields})
+    new = row(now)
+    new.fill_speeds = "200/100/50"
+    h.add(new)
+    rows = h.query()
+    assert [r.id for r in rows] == [new.id, old.id]
+    assert rows[0].fill_speeds == "200/100/50" and rows[1].fill_speeds == ""
+    assert path.read_text(encoding="utf-8-sig").splitlines()[0].split(",") == HISTORY_FIELDS
+
+
 def test_image_prune_and_export(tmp_path):
     h = HistoryStore(tmp_path / "d", image_keep=2)
     img = np.zeros((10, 10), np.uint8)

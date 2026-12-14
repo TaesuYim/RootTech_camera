@@ -26,9 +26,10 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class DevState:
-    state: str          # "ok" | "bad" | "warn" | "sim"
+    state: str          # "ok" | "bad" | "warn" | "sim" | "off"(조명 꺼짐, 오류 아님)
     text: str           # 상태 바에 쓰는 짧은 말
     detail: str = ""    # 눌렀을 때 보여 주는 이유
+    on: bool | None = None   # 조명만: 마지막으로 보낸 켜기(True)·끄기(False). 모르면 None
 
 
 # ====================================================================== 카메라·조명·측정
@@ -41,7 +42,7 @@ class DeviceWorker(QObject):
 
     # UI에서 부르는 요청
     req_measure = Signal(int, int)           # 밝기, 노출(us)
-    req_light = Signal(str, object)          # "on" | "off" | "level" | "save", 값
+    req_light = Signal(str, object)          # "on"(값: 밝기, None이면 그대로) | "off" | "level" | "save", 값
     req_reconfigure = Signal(object, object, object)   # camera cfg, light cfg, measure settings
     req_live = Signal(bool, bool)            # 미리보기 켜기, 선명도 계산
     req_shutdown = Signal()
@@ -53,6 +54,7 @@ class DeviceWorker(QObject):
         self.cam_cfg, self.light_cfg, self.settings = cam_cfg, light_cfg, settings
         self.camera = None
         self.light = None
+        self.light_want_on = False               # 프로그램을 켜면 조명은 꺼진 채로 시작한다 (2026-12-14 사용자)
         self.live = True
         self.want_sharp = False
         self.last_full: np.ndarray | None = None
@@ -105,15 +107,25 @@ class DeviceWorker(QObject):
             self.camera_state.emit(DevState("bad", "끊김", str(e)))
 
     def _open_light(self):
+        """열 때 켜기·끄기도 보낸다: 처음에는 끄고, 다시 연결할 때는 마지막으로 고른 상태로."""
         try:
             if self.light is None:
                 self.light = create_light(self.light_cfg)
-            self.light.open(int(self.light_cfg.get("level", 150)))
-            kind = self.light_cfg.get("kind", "mock")
-            self.light_state.emit(DevState("sim" if kind == "mock" else "ok", "모의" if kind == "mock" else "켜짐",
-                                           f"밝기 {self.light.level}, 컨트롤러 버전 {self.light.version}"))
+            self.light.open(int(self.light_cfg.get("level", 150)), turn_on=self.light_want_on)
+            self._emit_light()
         except (LightError, ValueError) as e:
             self.light_state.emit(DevState("bad", "오류", str(e)))
+
+    def _emit_light(self):
+        on = self.light.is_on
+        word = "켜짐" if on else "꺼짐"
+        detail = f"조명 {word}. 밝기 {self.light.level}, 컨트롤러 버전 {self.light.version}"
+        if not on:
+            detail += "\n운전 화면 [조명 켜기]로 켭니다. 측정할 때는 찍는 동안만 켜졌다가 다시 꺼집니다"
+        if self.light_cfg.get("kind", "mock") == "mock":
+            self.light_state.emit(DevState("sim", f"모의 {word}", "모의 조명 (가짜 컨트롤러). " + detail, on=on))
+        else:
+            self.light_state.emit(DevState("ok" if on else "off", word, detail, on=on))
 
     def _retry(self):
         if self.camera is None or not self.camera.connected:
@@ -167,13 +179,18 @@ class DeviceWorker(QObject):
                 self._open_light()
                 if self.light is None or not self.light.connected:
                     raise LightError("조명 연결 안 됨")
-            if self.light.ensure_level(level):
+            changed = self.light.ensure_level(level)
+            was_on = self.light.is_on
+            if not was_on:
+                self.light.on()                 # 꺼져 있었으면 찍는 동안만 켜고 찍은 뒤 다시 끈다 (2026-12-14 사용자)
+            if changed:
                 self.notice.emit(f"조명 밝기가 설정과 달라 {level}(으)로 다시 보냈습니다")
                 self.light_state.emit(DevState("warn", "밝기 다름",
-                                               f"측정 전에 밝기가 설정과 달라 {level}(으)로 다시 보냈습니다 (앞면 다이얼 확인)"))
-                time.sleep(float(self.light_cfg.get("settle_s", 0.1)))
-            if not self.light.is_on:
-                self.light.on()
+                                               f"측정 전에 밝기가 설정과 달라 {level}(으)로 다시 보냈습니다 (앞면 다이얼 확인)",
+                                               on=True))
+            elif not was_on:
+                self._emit_light()
+            if changed or not was_on:
                 time.sleep(float(self.light_cfg.get("settle_s", 0.1)))
         except LightError as e:
             self.light_state.emit(DevState("bad", "오류", str(e)))
@@ -187,6 +204,9 @@ class DeviceWorker(QObject):
             self.camera_state.emit(DevState("bad", "끊김", str(e)))
             self.measured.emit(MeasureResult(False, "camera", ERRORS["camera"]), None)
             return
+        finally:
+            if not was_on:
+                self._light_back_off()
         self.last_full = img
         try:
             res = measure(img, self.settings)
@@ -195,15 +215,27 @@ class DeviceWorker(QObject):
             res = MeasureResult(False, "broken_contour", f"측정 중 오류: {e}")
         self.measured.emit(res, img)
 
-    # ---- 조명 명령 (설정 화면)
+    def _light_back_off(self):
+        """측정하느라 켠 조명을 찍은 뒤 다시 끈다. [조명 켜기]로 켜 둔 조명은 끄지 않는다."""
+        try:
+            self.light.off()
+            self._emit_light()
+        except LightError as e:
+            self.light_state.emit(DevState("bad", "오류", str(e)))
+
+    # ---- 조명 명령 (운전 화면 [조명 켜기·끄기], 설정 화면)
     @Slot(str, object)
     def do_light(self, cmd: str, value):
         try:
+            if cmd in ("on", "off"):
+                self.light_want_on = cmd == "on"    # 열면서 이 상태를 보낸다
             if self.light is None or not self.light.connected:
                 self._open_light()
             if self.light is None or not self.light.connected:
                 raise LightError("조명이 연결되어 있지 않습니다")
             if cmd == "on":
+                if value is not None and int(value) != self.light.level:
+                    self.light.set_level(int(value))
                 self.light.on()
             elif cmd == "off":
                 self.light.off()
@@ -211,6 +243,7 @@ class DeviceWorker(QObject):
                 self.light.set_level(int(value))
             elif cmd == "save":
                 self.light.save_eeprom()
+            self._emit_light()
             self.notice.emit({"on": "조명을 켰습니다", "off": "조명을 껐습니다", "level": f"밝기 {value}",
                               "save": "현재 밝기를 컨트롤러에 저장했습니다"}[cmd])
         except LightError as e:
@@ -249,7 +282,7 @@ class PlcWorker(QObject):
     req_test = Signal()
     req_shutdown = Signal()
 
-    POLL_KEYS = ("guide_pos", "guide_auto", "model_no")
+    POLL_KEYS = ("guide_pos", "guide_auto", "model_no", "rise1_speed", "rise2_speed", "rise3_speed")
 
     def __init__(self, plc_cfg: dict, map_path):
         super().__init__()
@@ -347,7 +380,15 @@ class PlcWorker(QObject):
         """UI 스레드에서 불러도 된다 (통신 없음)."""
         if self.client is None:
             return "PLC 설정 오류"
+        if key not in self.client.map.items:
+            return f"주소 맵에 {key} 항목이 없습니다"
         return self.client.write_block_reason(self.client.map[key])
+
+    def addr(self, key: str) -> str:
+        """맵의 D주소 (화면 표시용)."""
+        if self.client is None or key not in self.client.map.items:
+            return "?"
+        return self.client.map.items[key].addr
 
     @Slot(object)
     def reconfigure(self, cfg):

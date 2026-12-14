@@ -16,14 +16,16 @@ conversion:
   unit_id: 1              # 국번 (가정)
 
 items:
-  # 피스톤 (충진 서보): 흡입량과 3단계 토출. 업체 맵에 있음. 읽기만
+  # 피스톤 (충진 서보): 흡입량과 3단계 토출. 업체 맵에 있음. 위치는 읽기만
+  # 1·2·3차 상승 속도는 비전이 계산해 보낼 자리 (임시 계산식, config/app.yaml fill).
+  # 쓰기 허용(C3)·속도 단위(C4)를 업체에 확인하기 전이라 assumed_scale: 실제 PLC에는 쓰지 않는다
   - {key: fill_down_pos,   label: 충진 하강 위치(흡입량), addr: D2000, type: dword, scale: 1, unit: raw}
   - {key: fill_down_speed, label: 충진 하강 속도,         addr: D2002, type: dword, scale: 1, unit: raw}
   - {key: rise1_pos,       label: 1차 상승 위치,          addr: D2004, type: dword, scale: 1, unit: raw}
-  - {key: rise1_speed,     label: 1차 상승 속도,          addr: D2006, type: dword, scale: 1, unit: raw}
+  - {key: rise1_speed,     label: 1차 상승 속도,          addr: D2006, type: dword, scale: 1, unit: raw, dir: to_plc, assumed_scale: true}
   - {key: rise2_pos,       label: 2차 상승 위치,          addr: D2008, type: dword, scale: 1, unit: raw}
-  - {key: rise2_speed,     label: 2차 상승 속도,          addr: D2010, type: dword, scale: 1, unit: raw}
-  - {key: rise3_speed,     label: 3차 상승 속도,          addr: D2012, type: dword, scale: 1, unit: raw}
+  - {key: rise2_speed,     label: 2차 상승 속도,          addr: D2010, type: dword, scale: 1, unit: raw, dir: to_plc, assumed_scale: true}
+  - {key: rise3_speed,     label: 3차 상승 속도,          addr: D2012, type: dword, scale: 1, unit: raw, dir: to_plc, assumed_scale: true}
   # 용기 가이드: 업체 맵에 있음 (배율만 가정)
   - {key: container_od, label: 용기 직경(가이드 높이),  addr: D2100, type: dword, scale: 10, unit: mm, dir: to_plc,   assumed_scale: true}
   - {key: guide_pos,    label: 용기 가이드 현재 위치,  addr: D2110, type: dword, scale: 10, unit: mm, dir: from_plc, assumed_scale: true}

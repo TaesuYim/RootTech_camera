@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from roottech.config import AppConfig
+from roottech.measure.fill import FillSettings
 from roottech.measure.silhouette import MeasureSettings
 from roottech.storage import AdminAuth, AlarmStore, CalibrationStore, HistoryStore, ListStore, ProductStore
 from roottech.ui.workers import DeviceWorker, DevState, PlcWorker, start_in_thread
@@ -45,10 +46,12 @@ class AppContext(QObject):
 
         self.dev = DeviceWorker(dict(config["camera"]), dict(config["light"]), self.measure_settings())
         self.plc = PlcWorker(dict(config["plc"]), config.resolve_path(config["plc"]["map"]))
-        self.dev.camera_state.connect(lambda s: self._set_state("camera", s))
-        self.dev.light_state.connect(lambda s: self._set_state("light", s))
+        # 람다로 연결하면 PySide6가 보낸 쪽(작업 스레드)에서 실행한다. 이 객체의 메서드로 연결해야
+        # Qt가 UI 스레드로 넘겨(queued) 상태·알람을 UI 스레드에서만 바꾼다 (2026-12-14 고침)
+        self.dev.camera_state.connect(self._on_camera_state)
+        self.dev.light_state.connect(self._on_light_state)
         self.dev.notice.connect(self.notice)
-        self.plc.state.connect(lambda s: self._set_state("plc", s))
+        self.plc.state.connect(self._on_plc_state)
         self.plc.values.connect(self._on_plc_values)
         self.dev.measured.connect(self._alarm_measured)
         self.plc.written.connect(self._alarm_written)
@@ -59,6 +62,10 @@ class AppContext(QObject):
     # ---- 설정
     def measure_settings(self) -> MeasureSettings:
         return MeasureSettings.from_config(self.config["measure"], self.calib.values)
+
+    def fill_settings(self) -> FillSettings:
+        """충진 속도 임시 계산 설정. 값이 잘못되면 ValueError."""
+        return FillSettings.from_config(self.config.get("fill"))
 
     def apply_config(self) -> None:
         """설정 화면에서 저장한 뒤 부른다. 작업 스레드에 새 설정을 넘긴다."""
@@ -80,6 +87,18 @@ class AppContext(QObject):
     # ---- 상태
     NAMES = {"camera": "카메라", "light": "조명", "plc": "PLC"}
 
+    @Slot(object)
+    def _on_camera_state(self, s: DevState):
+        self._set_state("camera", s)
+
+    @Slot(object)
+    def _on_light_state(self, s: DevState):
+        self._set_state("light", s)
+
+    @Slot(object)
+    def _on_plc_state(self, s: DevState):
+        self._set_state("plc", s)
+
     def _set_state(self, key: str, s: DevState):
         prev = self.states.get(key)
         self.states[key] = s
@@ -89,7 +108,7 @@ class AppContext(QObject):
             self.alarm("발생", f"{name} {s.text}: {s.detail or s.text}")
         elif s.state == "warn" and (prev is None or prev.state != "warn"):
             self.alarm("경고", f"{name} {s.text}: {s.detail or s.text}")
-        elif s.state in ("ok", "sim") and prev is not None and prev.state == "bad" and not checking:
+        elif s.state in ("ok", "sim", "off") and prev is not None and prev.state == "bad" and not checking:
             self.alarm("복구", f"{name} {s.text}")
         self.device_changed.emit()
 

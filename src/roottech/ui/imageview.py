@@ -150,13 +150,15 @@ class ImageView(QWidget):
 
 
 class CurvePlot(QWidget):
-    """세로축 높이, 가로축 지름. 가이드 높이에 선을 긋는다."""
+    """세로축 높이, 가로축 지름. 가이드 높이에 선을 긋는다.
+    stages: 충진 구간 [(아래 높이, 위 높이, "1차 200"), ...]. 구간 경계에 선을 긋고 오른쪽에 이름을 쓴다."""
 
-    def __init__(self, heights, diameters, guide_h: float | None):
+    def __init__(self, heights, diameters, guide_h: float | None, stages=None):
         super().__init__()
         self.h = np.asarray(heights, dtype=float)
         self.d = np.asarray(diameters, dtype=float)
         self.guide_h = guide_h
+        self.stages = stages or []
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -196,6 +198,16 @@ class CurvePlot(QWidget):
         p.rotate(-90)
         p.drawText(QRectF(-80, -12, 160, 24), Qt.AlignCenter, "높이 (mm)")
         p.restore()
+        green = QColor("#2e7d32")
+        for i, (lo, hi, text) in enumerate(self.stages):
+            if i < len(self.stages) - 1:
+                p.setPen(QPen(green, 2, Qt.DotLine))
+                p.drawLine(P(0, hi), P(dmax, hi))
+            y = P(0, (lo + hi) / 2).y()
+            box = QRectF(ml + W - 130, y - 14, 120, 28)
+            p.fillRect(box, QColor(255, 255, 255, 210))
+            p.setPen(green)
+            p.drawText(box, Qt.AlignRight | Qt.AlignVCenter, text)
         if self.guide_h is not None:
             p.setPen(QPen(QColor("#ff8f00"), 2, Qt.DashLine))
             p.drawLine(P(0, self.guide_h), P(dmax, self.guide_h))
