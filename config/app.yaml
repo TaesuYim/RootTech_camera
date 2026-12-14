@@ -35,7 +35,7 @@ light:
 
 plc:
   mode: sim                      # sim: 시뮬레이터 / real: 실제 충진기 PLC
-  host: 127.0.0.1
+  host: 192.168.1.2              # 충진기 PLC (2026-12-13 직결로 찾음). 시뮬레이터는 127.0.0.1
   port: 5020                     # 시뮬레이터 5020, 실제 PLC 502
   map: config/plc_map.yaml       # 레포 기준 상대 경로 또는 절대 경로
   timeout_s: 1.0
