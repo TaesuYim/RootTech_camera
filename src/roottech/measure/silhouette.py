@@ -115,6 +115,11 @@ class MeasureSettings:
     # 윤곽마다 문턱값: 윤곽에서 gap~gap+win 화소 밖(배경)과 안(용기) 밝기의 가운데 (_refine_edges). gap 0이면 끔
     edge_gap_px: int = 20
     edge_win_px: int = 20
+    # 경계 방식 (2026-12-17, docs/보정_지그_설계.md 8.9장): "mid" 배경과 용기 밝기의 가운데 (위 두 값 사용) |
+    # "outer" 바깥에서 안쪽으로 처음 나오는 밝기 계단의 가장 가파른 곳. outer는 투명 용기와 반사 표면도 잰다
+    # (옆면이 비치는 회색 띠에 끌리지 않음). 보정값이 경계 방식마다 다르므로 보정 결과(calibration.yaml)에 함께 저장한다
+    edge_mode: str = "mid"
+    outer_drop: float = 0.85             # outer: 국소 배경 밝기의 이 비율 아래로 3화소 이어지는 첫 곳을 용기로 본다
     # wall 모델 높이: 받침판 윗면 → 카메라 투영 중심 높이(mm). 0이면 base_row_px 고정.
     # 용기를 조명에 붙이면 가는 용기일수록 멀어져 바닥이 영상에서 위로 온다: 바닥 행 = 광축 행 + F·높이 / 깊이
     camera_height_mm: float = 0.0
@@ -473,15 +478,100 @@ def _container_top(region: np.ndarray, thr: float, max_gap: int = 10) -> int | N
     조명 위 먼지 같은 작은 점을 용기 윗면으로 잡지 않게 아래 끝에 닿는 덩어리만 본다 (2026-12-15 실물:
     2 px 먼지 때문에 "윤곽을 찾지 못했습니다"). 투명 입구처럼 몇 줄 비는 곳은 max_gap 행까지 이어 본다.
     """
-    dark_rows = np.flatnonzero((region < thr).any(axis=1))
-    if dark_rows.size == 0 or dark_rows[-1] < region.shape[0] - 1 - max_gap:
+    return _top_of_mask(region < thr, max_gap)
+
+
+def _top_of_mask(mask: np.ndarray, max_gap: int = 10) -> int | None:
+    dark_rows = np.flatnonzero(mask.any(axis=1))
+    if dark_rows.size == 0 or dark_rows[-1] < mask.shape[0] - 1 - max_gap:
         return None
     gaps = np.flatnonzero(np.diff(dark_rows) > max_gap)
     return int(dark_rows[gaps[-1] + 1]) if gaps.size else int(dark_rows[0])
 
 
+OUTER_BG_PX = 30          # outer: 영역 양 끝 이 폭은 배경으로 본다 (이것이 문턱값보다 어두우면 용기가 영역 끝에 닿음)
+OUTER_WIN_PX = 25         # outer: 국소 배경 = 이 폭 창의 최댓값
+OUTER_GAP_PX = 5          # outer: 창은 볼 화소보다 이만큼 바깥에서 끝난다 (계단이 2~3 px라 계단에 걸리지 않게)
+OUTER_EDGE_DARK = 0.5     # outer: 영역 끝 배경이 행에서 가장 밝은 곳의 이 비율보다 어두우면 용기가 끝에 닿음
+                          # (실물 2026-12-17: 조명 가장자리 어두워짐 약 0.75, 불투명 용기 약 0.1)
+
+
+def _first_drop(region: np.ndarray, drop: float, run: int = 3) -> tuple[np.ndarray, np.ndarray]:
+    """행마다 왼쪽(바깥)에서 안쪽으로: 바로 바깥 국소 배경(OUTER_WIN_PX 창의 최댓값)의 drop배 아래로 run화소 이어지는
+    첫 열. 돌려주는 것: (첫 열 배열, 찾았는지 배열). 국소 배경을 쓰는 것은 조명이 가장자리로 갈수록 어두워서다
+    (2026-12-17 실물: 영역 끝 배경 기준이면 투명 병 경계 170→135가 기준을 못 넘어 안쪽 무늬를 잡음)."""
+    h, n = region.shape
+    win = np.lib.stride_tricks.sliding_window_view(region, OUTER_WIN_PX, axis=1).max(axis=2)  # 창 시작 j: j..j+W-1
+    off = OUTER_WIN_PX + OUTER_GAP_PX - 1          # 열 i의 창 시작 = i - off
+    i0 = max(OUTER_BG_PX, off)
+    cols = np.arange(i0, n)
+    below = region[:, cols] < drop * win[:, cols - off]
+    ok = below[:, :below.shape[1] - run + 1].copy()
+    for k in range(1, run):
+        ok &= below[:, k:below.shape[1] - run + 1 + k]
+    found = ok.any(axis=1)
+    first = np.where(found, ok.argmax(axis=1) + i0, -1)
+    return first, found
+
+
+def _step_at(seg: np.ndarray, i: int, back: int = 8, fwd: int = 6) -> float:
+    """seg(바깥→안쪽)에서 i 근처(back 앞 ~ fwd 뒤) 밝기가 가장 가파르게 떨어지는 경계 위치 (화소 경계 좌표, 서브픽셀)."""
+    a, b = max(1, i - back), min(seg.size - 1, i + fwd)
+    g = seg[a - 1:b] - seg[a:b + 1]          # g[k]: 화소 a-1+k → a+k 하강량, 경계 좌표 a+k
+    k = int(np.argmax(g))
+    off = 0.0
+    if 0 < k < g.size - 1:
+        y0, y1, y2 = float(g[k - 1]), float(g[k]), float(g[k + 1])
+        den = y0 - 2 * y1 + y2
+        off = 0.5 * (y0 - y2) / den if den != 0 else 0.0
+    return a + k + off
+
+
+def _scan_edges_outer(img: np.ndarray, s: MeasureSettings, thr: float):
+    """edge_mode "outer": 행마다 양쪽 바깥에서 안쪽으로 처음 나오는 밝기 계단을 윤곽으로 잡는다.
+
+    투명 용기는 몸통이 배경보다 15~50 % 어둡고 바깥 경계에 뚜렷한 계단이 있지만, 안쪽 밝기가 들쭉날쭉해 "mid"
+    방식의 가운데 밝기를 넘나든다 (2026-12-17 실물: 라벨 글자로 윤곽이 잡힘). 반사 표면은 계단 안쪽에 회색 띠가
+    있어 "mid"는 윤곽이 안쪽으로 밀린다 (위 원통 Ø30.01이 29.08).
+    """
+    c0, c1 = s.container_cols_px
+    bottom_row = int(s.row_of(s.ignore_bottom_mm))
+    region = cv2.GaussianBlur(img[:bottom_row, c0:c1].astype(np.float32), (1, 5), 0)
+    n = region.shape[1]
+    fl, okl = _first_drop(region, s.outer_drop)
+    fr, okr = _first_drop(region[:, ::-1], s.outer_drop)
+    mask = np.zeros(region.shape, bool)
+    mask[okl, 0] = True                      # 용기가 있는 행 (윗면 찾기용)
+    top = _top_of_mask(mask & okr[:, None])
+    if top is None or s.h_of(top) < s.min_height_mm:
+        return "no_container"
+    # 영역 끝 배경이 그 행의 가장 밝은 곳의 OUTER_EDGE_DARK배보다 어두우면 용기가 영역 끝에 닿은 것.
+    # 영상 전체 문턱값은 쓰지 않는다: 조명이 가장자리로 갈수록 어두워 투명 용기 영상에서는 배경도 문턱값 아래로 간다
+    bg_l = np.median(region[:, :OUTER_BG_PX], axis=1)
+    bg_r = np.median(region[:, -OUTER_BG_PX:], axis=1)
+    bright = np.percentile(region[top:bottom_row], 98, axis=1)
+    rows, lefts, rights = [], [], []
+    for r in range(top, bottom_row):
+        if min(bg_l[r], bg_r[r]) < OUTER_EDGE_DARK * bright[r - top]:
+            return "out_of_range"
+        if not (okl[r] and okr[r]):
+            continue
+        xl = _step_at(region[r], int(fl[r]))
+        xr = n - _step_at(region[r, ::-1], int(fr[r]))
+        if xr - xl < 2:
+            continue
+        rows.append(r)
+        lefts.append(xl + c0)
+        rights.append(xr + c0)
+    if len(rows) < 0.9 * (bottom_row - top):
+        return "broken_contour"
+    return top, np.asarray(rows, dtype=np.float64), np.asarray(lefts), np.asarray(rights)
+
+
 def _scan_edges(img: np.ndarray, s: MeasureSettings, thr: float):
     """용기 윗면 행과 행마다 윤곽(열)을 돌려준다. 실패하면 ERRORS의 키(str)."""
+    if s.edge_mode == "outer":
+        return _scan_edges_outer(img, s, thr)
     c0, c1 = s.container_cols_px
     bottom_row = int(s.row_of(s.ignore_bottom_mm))
     region = img[:bottom_row, c0:c1].astype(np.float32)

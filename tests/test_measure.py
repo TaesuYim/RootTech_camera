@@ -293,3 +293,55 @@ def test_dust_above_container_ignored(bottle_settings):
     r = measure(img, bottle_settings)
     assert r.ok, r.message
     assert r.top_row > 400
+
+
+def _clear_image(xl=1000.0, xr=1400.0, top=600, bottom=1800, band=0, band_level=120.0, inner=None):
+    """조명이 고르지 않은 배경에 투명 용기(inner=None: 배경의 55~85 %로 들쭉날쭉, 가운데 검은 라벨) 또는
+    가장자리 안쪽에 회색 띠(band 화소, 반사 표면)가 있는 검은 용기. 윤곽은 살짝 흐림 (2026-12-17 실물 흉내)."""
+    import cv2
+    import numpy as np
+    h, w = 2048, 2448
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    bg = 225.0 - 60.0 * ys / h - 30.0 * np.clip((xs - 1500) / 600, 0, 1)
+    rng = np.random.default_rng(1)
+    if inner is None:
+        tex = cv2.GaussianBlur(rng.uniform(0.45, 0.85, (h, w)).astype(np.float32), (0, 0), 6)
+        tex = 0.55 + (tex - tex.min()) / (tex.max() - tex.min()) * 0.30
+        fg = bg * tex
+        fg[1300:1700, int(xl) + 80:int(xr) - 80] = 20.0              # 라벨 (가이드 높이에 걸침)
+    else:
+        fg = np.full((h, w), inner, np.float32)
+        if band:
+            fg[:, int(xl):int(xl) + band] = band_level
+            fg[:, int(xr) - band:int(xr)] = band_level
+    cols = np.arange(w, dtype=np.float32)
+    cover = np.clip(np.minimum(cols + 1, xr) - np.maximum(cols, xl), 0, 1)
+    mask = np.zeros((h, w), np.float32)
+    mask[top:bottom] = cover
+    sharp = bg * (1 - mask) + fg * mask
+    return np.clip(cv2.GaussianBlur(sharp, (0, 0), 0.8), 0, 255).astype(np.uint8)      # 렌즈 흐림은 합친 뒤
+
+
+@pytest.mark.parametrize("kind", ["clear", "reflect", "opaque"])
+def test_outer_edge_mode(kind):
+    """edge_mode "outer": 투명 용기와 반사 표면(가장자리 안쪽 회색 띠)도 바깥 계단으로 지름이 맞는다.
+
+    "mid"(배경과 용기 밝기의 가운데)는 투명 용기에서 라벨·무늬로, 반사 표면에서 띠 안쪽으로 윤곽이 잡힌다 (8.9장).
+    """
+    from dataclasses import replace
+    img = {"clear": lambda: _clear_image(),
+           "reflect": lambda: _clear_image(band=25, inner=15.0),
+           "opaque": lambda: _clear_image(inner=15.0)}[kind]()
+    s = MeasureSettings(mm_per_px=0.1, base_row_px=1800, container_cols_px=(700, 1800), ignore_bottom_mm=10.0,
+                        edge_mode="outer")
+    r = measure(img, s)
+    assert r.ok, r.message
+    body = r.profile_d[(r.profile_h > 12) & (r.profile_h < r.height - 5)]
+    assert body.min() == pytest.approx(40.0, abs=0.05) and body.max() == pytest.approx(40.0, abs=0.05)
+    assert r.guide_d == pytest.approx(40.0, abs=0.05)
+    assert r.height == pytest.approx(120.0, abs=0.2)
+    old = measure(img, replace(s, edge_mode="mid"))
+    if kind == "opaque":
+        assert old.guide_d == pytest.approx(40.0, abs=0.05)             # 불투명은 두 방식이 같다
+    else:
+        assert not old.ok or abs(old.guide_d - 40.0) > 1.0              # mid는 틀린다
