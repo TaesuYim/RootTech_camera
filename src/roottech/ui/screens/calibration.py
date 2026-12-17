@@ -1,8 +1,9 @@
 """보정 화면 (관리자, docs/UI_설계.md 6장).
 
 지금 되는 것: 설치 보조(기준선, 선명도, 측정 영역 상자), 기준 핀 확인·등록,
-기준 용기 보정(기준 봉 + 지름을 아는 용기, 중심이 같은 깊이 → center 모델,
-docs/보정_지그_설계.md 8.6장), 보정 이력.
+기준 용기 보정, 보정 이력. 기준 용기 보정은 지금 배율 방식을 따른다:
+- wall(2026-12-15 현장 배치, 기본): 지름을 아는 용기를 조명에 붙여 조명면 거리를 구한다 (8.8장)
+- center(2026-12-13 배치): 기준 봉 + 지름을 아는 용기, 중심이 같은 깊이 (8.6장)
 카메라 내부 보정(체커보드)은 아직 없다.
 """
 
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from roottech.measure.silhouette import calibrate_center, check_pin
+from roottech.measure.silhouette import NOMINAL_FOCAL_PX, calibrate_center, calibrate_wall, check_pin
 from roottech.ui import widgets as W
 from roottech.ui.context import AppContext
 from roottech.ui.imageview import ImageView, roi_overlay
@@ -143,18 +144,27 @@ class CalibrationScreen(QWidget):
         d = W.ask_number(self, "기준 용기 실측 지름 (mm, 카메라에서 보이는 좌우 폭)", 75.0, decimals=2, lo=5, hi=150)
         if d is None:
             return
+        center = s.scale_model == "center"
         try:
-            c = calibrate_center(img, s, float(d))
+            c = calibrate_center(img, s, float(d)) if center else calibrate_wall(img, s, float(d))
         except ValueError as e:
             W.message(self, "기준 용기 보정", str(e))
             return
-        if not W.confirm(self, "기준 용기 보정",
-                         f"봉 Ø{s.pin_diameter_mm:g} mm와 용기 Ø{float(d):g} mm로 보정합니다.\n"
-                         f"봉 {c.pin_width_px:.2f} px, 용기 {c.cont_width_px:.1f} px (행 {c.rows[0]}~{c.rows[1]})\n"
-                         f"→ 중심 깊이 {c.center_z_mm:.1f} mm, 윤곽 치우침 {c.edge_bias_px:+.2f} px\n\n"
-                         "용기 중심이 봉과 같은 센터 라인에 있어야 합니다. 봉 위치·크기도 지금 영상으로 다시 등록합니다."):
+        if center:
+            text = (f"봉 Ø{s.pin_diameter_mm:g} mm와 용기 Ø{float(d):g} mm로 보정합니다.\n"
+                    f"봉 {c.pin_width_px:.2f} px, 용기 {c.cont_width_px:.1f} px (행 {c.rows[0]}~{c.rows[1]})\n"
+                    f"→ 중심 깊이 {c.center_z_mm:.1f} mm, 윤곽 치우침 {c.edge_bias_px:+.2f} px\n\n"
+                    "용기 중심이 봉과 같은 센터 라인에 있어야 합니다. 봉 위치·크기도 지금 영상으로 다시 등록합니다.")
+            note = f"용기 {float(d):g} mm, 봉 {s.pin_diameter_mm:g} mm"
+        else:
+            text = (f"조명에 붙인 용기 Ø{float(d):g} mm로 보정합니다.\n"
+                    f"용기 {c.cont_width_px:.1f} px (행 {c.rows[0]}~{c.rows[1]}), 초점거리 {c.focal_px:.0f} px\n"
+                    f"→ 조명면까지 {c.wall_z_mm:.1f} mm\n\n"
+                    "용기 뒷면이 조명에 닿아 있어야 합니다. 봉 위치·크기도 지금 영상으로 다시 등록합니다.")
+            note = f"용기 {float(d):g} mm, 조명에 붙임"
+        if not W.confirm(self, "기준 용기 보정", text):
             return
-        self.ctx.calib.set("기준 용기 보정", c.values(), note=f"용기 {float(d):g} mm, 봉 {s.pin_diameter_mm:g} mm")
+        self.ctx.calib.set("기준 용기 보정", c.values(), note=note)
         self.ctx.apply_config()
         self.pin_check()
         self._show_log()
@@ -165,9 +175,10 @@ class CalibrationScreen(QWidget):
             how = "측정마다 봉으로 거리" if s.center_depth == "rod" else "보정 때 거리"
             text = f"원근 보정(센터 라인) 사용 중: 중심 깊이 {s.center_z_mm:.1f} mm, 윤곽 치우침 {s.edge_bias_px:+.2f} px, {how}"
         elif s.scale_model == "wall":
-            text = f"옛 배치 보정(뒷면 기준) 사용 중: 뒷면까지 {s.wall_z_mm:.1f} mm. 새 배치는 다시 보정하세요"
+            text = (f"원근 보정(용기를 조명에 붙임) 사용 중: 조명면까지 {s.wall_z_mm:.1f} mm, "
+                    f"초점거리 {s.focal_px or NOMINAL_FOCAL_PX:.0f} px")
         else:
-            text = f"고정 배율 {s.mm_per_px:g} mm/px (보정 전). 지름을 아는 용기를 봉과 같은 센터 라인에 놓고 누르세요"
+            text = f"고정 배율 {s.mm_per_px:g} mm/px (보정 전). 지름을 아는 용기를 조명에 붙여 놓고 누르세요"
         self.model_info.setText(text)
         days = self.ctx.calib.days_since_last()
         lines = [f"마지막 보정 뒤 {days}일" if days is not None else "보정 기록 없음"]

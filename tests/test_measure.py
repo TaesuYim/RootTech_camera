@@ -160,3 +160,136 @@ def test_center_model_rod_missing(center_settings):
     img[:, 150:450] = 220
     r = measure(img, center_settings)
     assert not r.ok and r.error == "rod"
+
+
+def _uneven_image(xl=1000.0, xr=1400.0, top=600, bottom=1800, sigma=8.0):
+    """조명이 아래·오른쪽으로 갈수록 어둡고 윤곽이 흐린 영상 (2026-12-15 실물 흉내). 용기는 폭 xr−xl의 직사각형."""
+    import cv2
+    import numpy as np
+    h, w = 2048, 2448
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    bg = 225.0 - 100.0 * ys / h - 40.0 * np.clip((xs - 1500) / 600, 0, 1)
+    cols = np.arange(w, dtype=np.float32)
+    cover = np.clip(np.minimum(cols + 1, xr) - np.maximum(cols, xl), 0, 1)
+    mask = np.zeros((h, w), np.float32)
+    mask[top:bottom] = cover
+    mask = cv2.GaussianBlur(mask, (0, 0), sigma)
+    return np.clip(bg * (1 - mask) + 15.0 * mask, 0, 255).astype(np.uint8)
+
+
+def test_local_edge_threshold_uneven_light():
+    """조명이 고르지 않고 윤곽이 흐려도 윤곽마다 문턱값을 잡으면 지름이 높이마다 같다.
+
+    영상 전체 문턱값 하나(edge_gap_px 0)로는 어두운 아래쪽이 굵게 나온다 (8.8장).
+    """
+    from dataclasses import replace
+    s = MeasureSettings(mm_per_px=0.1, base_row_px=1800, container_cols_px=(700, 1800), ignore_bottom_mm=10.0)
+    img = _uneven_image()
+    r = measure(img, s)
+    assert r.ok, r.message
+    body = r.profile_d[(r.profile_h > 12) & (r.profile_h < r.height - 5)]
+    assert body.max() - body.min() < 0.05
+    assert r.guide_d == pytest.approx(40.0, abs=0.05)
+    old = measure(img, replace(s, edge_gap_px=0))
+    body_old = old.profile_d[(old.profile_h > 12) & (old.profile_h < old.height - 5)]
+    assert body_old.max() - body_old.min() > 0.3
+
+
+def _wall_image(rod, conts, f=3600.0, zw=517.0, width=2448, height=2048, top=500, bottom=1600):
+    """용기 뒷면이 깊이 zw 면(조명)에 붙은 원근 실루엣 영상. rod = (X mm, 지름, 중심 깊이), conts = [(X mm, 지름)]."""
+    import numpy as np
+    u0 = width / 2
+    img = np.full((height, width), 220.0, dtype=np.float32)
+    cols = np.arange(width, dtype=np.float32)
+    x, d, zc = rod
+    spans = [(_cyl_edges(x, d / 2, f, zc + d / 2, u0), 0)]
+    spans += [(_cyl_edges(x, d / 2, f, zw, u0), top) for x, d in conts]
+    for (xl, xr), r0 in spans:
+        cover = np.clip(np.minimum(cols + 1, xr) - np.maximum(cols, xl), 0, 1)
+        img[r0:bottom] = np.minimum(img[r0:bottom], 220.0 - 200.0 * cover)
+    return img.astype(np.uint8)
+
+
+def test_wall_model_calibrate_one_container():
+    """조명면에 붙인 기준 용기 하나로 면 거리를 구하면(초점거리는 공칭, 실제와 3.5 % 다름) 다른 지름도 맞는다.
+
+    봉은 조명면에서 떨어져 있어 지름 계산에 쓰지 않는다 (2026-12-15 배치).
+    """
+    from dataclasses import replace
+    from roottech.measure.silhouette import calibrate_wall
+    rod = (-60.0, 10.0, 472.0)
+    s0 = MeasureSettings(scale_model="wall", focal_px=0.0, pin_diameter_mm=10.0, pin_roi_px=(500, 950, 900, 1300),
+                         container_cols_px=(1000, 2300), mm_per_px=0.14, base_row_px=1600, ignore_bottom_mm=15.0)
+    c = calibrate_wall(_wall_image(rod, [(20.0, 56.0)]), s0, 56.0)
+    s = replace(s0, **c.values())
+    for d, x in ((30.0, 10.0), (75.0, 30.0), (100.0, 40.0)):
+        r = measure(_wall_image(rod, [(x, d)]), s)
+        assert r.ok, r.message
+        # 초점거리 3.5 % 오차는 기준(56)에서 먼 지름에 남는다: Ø100 약 −0.2 mm (두 용기로 F를 맞추면 없어짐)
+        assert r.max_od == pytest.approx(d, abs=0.25)
+        assert r.height == pytest.approx(1100 * (517.0 - d / 2) / 3600.0, abs=0.6)   # 세로 배율도 공칭 F라 약간 다름
+
+
+def _bottle_image(x, body_d, neck_d, height, neck_h, f=3600.0, zw=517.0, hc=70.0, width=2448, height_px=2048,
+                  rod=(-60.0, 10.0, 487.0)):
+    """조명(깊이 zw)에 붙인 병: 몸통 + 입구(같은 축). 광축은 수평, 카메라는 받침판 위 hc mm.
+
+    가는 병일수록 축이 멀어져 바닥이 영상에서 위로 온다 (바닥 행 = 가운데 + f·hc / 축 깊이).
+    """
+    import numpy as np
+    u0, v0 = width / 2, height_px / 2
+    zc = zw - body_d / 2
+    row = lambda z: v0 + f * (hc - z) / zc      # noqa: E731  높이 z(mm)의 영상 행
+    img = np.full((height_px, width), 220.0, dtype=np.float32)
+    cols = np.arange(width, dtype=np.float32)
+
+    def span(xl, xr, r0, r1):
+        cover = np.clip(np.minimum(cols + 1, xr) - np.maximum(cols, xl), 0, 1)
+        img[int(round(r0)):int(round(r1))] = np.minimum(img[int(round(r0)):int(round(r1))], 220.0 - 200.0 * cover)
+    rx, rd, rz = rod
+    span(*_cyl_edges(rx, rd / 2, f, rz + rd / 2, u0), 0, height_px)
+    span(*_cyl_edges(x, body_d / 2, f, zc + body_d / 2, u0), row(height - neck_h), height_px)
+    span(*_cyl_edges(x, neck_d / 2, f, zc + neck_d / 2, u0), row(height), row(height - neck_h))
+    return img.astype(np.uint8)
+
+
+@pytest.fixture
+def bottle_settings():
+    return MeasureSettings(scale_model="wall", focal_px=3600.0, wall_z_mm=517.0, pin_diameter_mm=10.0,
+                           pin_roi_px=(500, 950, 900, 1300), container_cols_px=(1000, 2300),
+                           mm_per_px=0.14, base_row_px=1520, ignore_bottom_mm=15.0, neck_band_mm=3.0)
+
+
+def test_wall_neck_uses_body_depth(bottle_settings):
+    """입구는 조명에 닿지 않는다: 몸통(가장 굵은 곳)으로 구한 축 깊이로 재야 입구 지름이 맞다."""
+    r = measure(_bottle_image(20.0, 56.0, 18.0, 120.0, 15.0), bottle_settings)
+    assert r.ok, r.message
+    assert r.max_od == pytest.approx(56.0, abs=0.05)
+    assert r.neck_d == pytest.approx(18.0, abs=0.1)        # 행마다 뒷면이 닿는다고 보면 약 18.7
+    assert r.depth_mm == pytest.approx(517.0 - 28.0, abs=0.2)
+
+
+def test_wall_base_row_follows_depth(bottle_settings):
+    """카메라 높이를 알면 지름이 다른(깊이가 다른) 용기도 높이가 맞다. 높이를 아는 용기 하나로 카메라 높이를 구한다."""
+    from dataclasses import replace
+    from roottech.measure.silhouette import calibrate_height
+    hc = calibrate_height(_bottle_image(20.0, 56.0, 18.0, 120.0, 15.0), bottle_settings, 120.0)
+    assert hc == pytest.approx(70.0, abs=0.1)
+    s = replace(bottle_settings, camera_height_mm=hc)
+    for d, h in ((30.0, 80.0), (100.0, 150.0), (40.0, 73.5)):
+        r = measure(_bottle_image(40.0, d, 14.0, h, 10.0), s)
+        assert r.ok, r.message
+        assert r.height == pytest.approx(h, abs=0.15)
+        assert r.max_od == pytest.approx(d, abs=0.1)
+    # 바닥 행을 고정하면 Ø100(가까움)과 Ø30(멂)의 높이가 수 mm 틀린다
+    fixed = [measure(_bottle_image(40.0, d, 14.0, 100.0, 10.0), bottle_settings).height for d in (30.0, 100.0)]
+    assert abs(fixed[0] - fixed[1]) > 3.0
+
+
+def test_dust_above_container_ignored(bottle_settings):
+    """조명 위 먼지 점(2×4 px)을 용기 윗면으로 잡지 않는다 (2026-12-15 실물)."""
+    img = _bottle_image(20.0, 56.0, 18.0, 120.0, 15.0)
+    img[317:321, 1500:1502] = 70
+    r = measure(img, bottle_settings)
+    assert r.ok, r.message
+    assert r.top_row > 400

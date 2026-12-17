@@ -1,4 +1,4 @@
-"""운전 화면 (docs/UI_설계.md 4장): 측정 → 확인 → PLC 전송."""
+"""운전 화면 (docs/UI_설계.md 4장): 측정 준비(미리보기) → 측정 → 확인 → PLC 전송 → 측정 준비."""
 
 from __future__ import annotations
 
@@ -17,9 +17,11 @@ from roottech.ui.context import AppContext
 from roottech.ui.imageview import CurvePlot, ImageView, overlay_dict, roi_overlay
 from roottech.ui.style import BAD, BODY_H, GAP_TIGHT, MUTED, OK, TOUCH, WARN
 
-# 상태
+# 상태. 측정 준비(IDLE)와 측정 실패에서만 실시간 미리보기를 보인다
 IDLE, MEASURING, DONE, FAILED, SENDING, SENT, SEND_FAILED = (
-    "대기", "측정 중", "측정 완료", "측정 실패", "전송 중", "전송 완료", "전송 실패")
+    "측정 준비", "측정 중", "측정 완료", "측정 실패", "전송 중", "전송 완료", "전송 실패")
+RESULT_STATES = (DONE, SENT, SEND_FAILED)     # 측정 결과(정지 영상)를 보이는 상태: 버튼이 [측정 준비]
+READY_TEXT = "용기를 조명 가운데에 붙여 놓고 [측정]을 누르세요"
 
 
 @dataclass
@@ -141,7 +143,7 @@ class RunScreen(QWidget):
         right.addWidget(self.reason)
         lay.addLayout(right, 1)
 
-        self.b_measure.clicked.connect(self.start_measure)
+        self.b_measure.clicked.connect(self.measure_button)
         self.b_send.clicked.connect(self.send)
         self.b_curve.clicked.connect(self.show_curve)
         self.b_light.clicked.connect(self.toggle_light)
@@ -154,7 +156,7 @@ class RunScreen(QWidget):
         ctx.notice.connect(self._on_notice)
         self.guide_timer = QTimer(self, interval=200)
         self.guide_timer.timeout.connect(self._check_guide)
-        self._set_state(IDLE, "용기를 벽과 옆 스토퍼에 붙여 놓고 [측정]을 누르세요")
+        self._set_state(IDLE, READY_TEXT)
         self._show_values()
 
     # ------------------------------------------------------------------ 화면 전환
@@ -220,7 +222,7 @@ class RunScreen(QWidget):
     def _update_buttons(self):
         busy = self.state in (MEASURING, SENDING)
         self.b_measure.setEnabled(not busy)
-        self.b_measure.setText("다시 측정" if self.state in (DONE, SENT, SEND_FAILED) else "측정")
+        self.b_measure.setText("측정 준비" if self.state in RESULT_STATES else "측정")
         why = self.send_block_reason()
         self.b_send.setEnabled(why is None)
         self.b_send.setText("다시 전송" if self.state == SEND_FAILED else "PLC 전송")
@@ -253,6 +255,25 @@ class RunScreen(QWidget):
             self.ctx.dev.req_light.emit("on", self.ctx.light_level())
 
     # ------------------------------------------------------------------ 측정
+    def measure_button(self):
+        """결과를 보고 있으면 [측정 준비]: 미리보기로 돌아간다. 준비 상태(또는 실패)면 [측정]."""
+        if self.state in RESULT_STATES:
+            self.prepare()
+        elif self.state in (IDLE, FAILED):
+            self.start_measure()
+
+    def prepare(self):
+        """측정 결과를 지우고 실시간 미리보기로 돌아간다. 용기 위치·조명을 보고 맞춘 뒤 [측정]을 누른다.
+        지운 결과는 이력에 이미 저장돼 있고, 지난 값을 [PLC 전송]으로 보내는 일이 없게 표도 비운다."""
+        self.result = None
+        self.fill, self.fill_why = None, ""
+        self.record = None
+        self.guide_timer.stop()
+        self._sent_note = ""
+        self.reason.setText("")
+        self._show_values()
+        self._set_state(IDLE, READY_TEXT)
+
     def start_measure(self):
         self.result = None
         self.fill, self.fill_why = None, ""

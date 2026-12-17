@@ -65,6 +65,40 @@ def test_measure_and_send(qtbot, app_env):
     qtbot.waitUntil(lambda: run.fill_cur.text() == f"PLC {s1}·{s2}·{s3}", timeout=3000)   # 다시 읽은 PLC 값
 
 
+def test_prepare_returns_to_preview(qtbot, app_env, monkeypatch):
+    """측정이 끝나면 결과(정지 영상·값)를 둔 채 버튼이 [측정 준비]가 된다. 누르면 값을 비우고
+    미리보기로 돌아가며, 그때 다시 [측정]을 누를 수 있다. 전송 뒤에도 같다."""
+    win, ctx, _ = app_env
+    run = win.screens["run"]
+    wait_plc(qtbot, ctx)
+    frames = []
+    monkeypatch.setattr(run.view, "set_frame", lambda *a: frames.append(a))
+    assert run.state == "측정 준비" and run.b_measure.text() == "측정"
+    run.b_measure.click()
+    qtbot.waitUntil(lambda: run.state == "측정 완료", timeout=5000)
+    assert run.b_measure.text() == "측정 준비" and run.b_measure.isEnabled()
+    assert run.vals["guide_d"][0].text() == "52.3"
+    qtbot.waitUntil(lambda: not ctx.dev.live, timeout=3000)     # 결과를 보는 동안 미리보기는 멈춤
+    n = len(frames)
+    qtbot.wait(300)
+    assert len(frames) == n                                      # 정지 영상 위에 새 영상을 그리지 않음
+
+    run.b_measure.click()                                        # [측정 준비]
+    assert run.state == "측정 준비" and run.b_measure.text() == "측정"
+    assert run.result is None and run.vals["guide_d"][0].text() == "-"
+    assert not run.b_send.isEnabled() and not run.b_curve.isEnabled()
+    qtbot.waitUntil(lambda: len(frames) > n + 2, timeout=3000)   # 실시간 미리보기
+
+    run.b_measure.click()                                        # [측정]
+    qtbot.waitUntil(lambda: run.state == "측정 완료", timeout=5000)
+    run.send()
+    qtbot.waitUntil(lambda: run.state == "전송 완료", timeout=5000)
+    assert run.b_measure.text() == "측정 준비"
+    run.b_measure.click()
+    assert run.state == "측정 준비" and run.reason.text() == "" and not run.guide_timer.isActive()
+    assert "[측정]을 누르세요" in run.status_label.text()
+
+
 def test_send_guide_only_when_fill_blocked(qtbot, app_env, monkeypatch):
     """충진 속도만 막히면(업체가 D2100만 허용한 경우) 가이드 지름만 보내고 그 사실을 알린다."""
     win, ctx, sim = app_env

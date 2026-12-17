@@ -7,11 +7,15 @@
   "rod"면 측정마다 봉 폭으로 구하고(카메라가 밀려도 따라감), "fixed"면 보정 때 구한 center_z_mm.
   봉이 용기보다 훨씬 가늘어 윤곽 치우침에 민감하므로, calibrate_center()가 봉과 지름을 아는 용기 하나로
   중심 깊이와 윤곽 치우침(edge_bias_px)을 함께 구한다. 초점거리는 원근 보정 항에만 들어가 공칭값이면 된다.
-- wall: 용기와 기준 핀이 같은 뒷면(조명면)에 붙어 있다고 보는 옛 배치 모델 (4장 식, 8.3~8.5장).
-  초점거리와 뒷면 거리는 calibrate_wall()로 구한다.
+- wall: 용기 뒷면이 한 면(조명면)에 붙어 있다고 본다 (4장 식). 2026-12-15 현장 배치는 용기를 항상 조명에 붙인다
+  (docs/보정_지그_설계.md 8.8장). calibrate_wall()이 지름을 아는 용기 하나로 그 면까지 거리(wall_z_mm)를 구한다.
+  조명에 닿는 것은 가장 굵은 곳이므로, 측정할 때 가장 굵은 곳으로 용기 축 깊이(Zc = Zw/(1+q최대))를 구하고
+  모든 행(입구·어깨 포함)을 그 깊이로 계산한다. 바닥 행은 카메라 높이(camera_height_mm)가 있으면 깊이마다 계산한다.
+  초점거리는 공칭값(또는 두 용기 이상으로 맞춘 값)을 쓴다. 기준 봉은 지름 계산에 쓰지 않고 카메라가 움직였는지
+  확인하는 데만 쓴다. 용기가 모두 넓어서(200 px 넘음) 윤곽 치우침의 영향이 작다.
 카메라 숙임은 아직 보정하지 않는다.
 
-흐름: 이진화(Otsu) → 행마다 왼쪽·오른쪽 윤곽(서브픽셀) → 높이별 지름 곡선 →
+흐름: 이진화(Otsu) → 행마다 왼쪽·오른쪽 윤곽(거친 값) → 윤곽마다 옆 밝기로 다시 잡기(서브픽셀) → 높이별 지름 곡선 →
 가이드 높이 지름, 최대 외경, 전체 높이, 입구 지름. 기준 핀은 따로 확인한다.
 """
 
@@ -25,7 +29,7 @@ import numpy as np
 # 실패 코드 → 화면 문장 (docs/UI_설계.md 4장)
 ERRORS = {
     "no_container": "용기가 없습니다. 받침판에 용기를 놓으세요",
-    "out_of_range": "용기가 측정 범위를 벗어났습니다. 벽과 옆 스토퍼에 붙여 놓으세요",
+    "out_of_range": "용기가 측정 범위를 벗어났습니다. 조명 가운데에 붙여 놓으세요",
     "broken_contour": "용기 윤곽을 찾지 못했습니다",
     "pin": "기준 핀 확인 실패. 관리자에게 보정을 요청하세요",
     "rod": "기준 봉이 보이지 않아 거리를 구할 수 없습니다. 봉 위치를 확인하세요",
@@ -72,7 +76,7 @@ class MeasureResult:
     guide_row: float | None = None
     max_row: float | None = None
     neck_row: float | None = None
-    depth_mm: float | None = None        # center 모델: 이 측정에 쓴 중심 깊이 (mm)
+    depth_mm: float | None = None        # center·wall 모델: 이 측정에 쓴 용기 축 깊이 (mm)
 
     def summary(self) -> dict:
         return {k: getattr(self, k) for k in ("guide_d", "guide_h", "max_od", "height", "neck_d")}
@@ -108,6 +112,13 @@ class MeasureSettings:
     center_depth: str = "rod"            # "rod": 측정마다 봉으로 깊이 | "fixed": center_z_mm
     center_z_mm: float = 0.0             # 카메라 투영 중심 → 봉·용기 중심 깊이 (보정 때 값)
     edge_bias_px: float = 0.0            # 윤곽 한쪽이 바깥으로 치우친 양 (화소). 폭에서 2배를 뺀다
+    # 윤곽마다 문턱값: 윤곽에서 gap~gap+win 화소 밖(배경)과 안(용기) 밝기의 가운데 (_refine_edges). gap 0이면 끔
+    edge_gap_px: int = 20
+    edge_win_px: int = 20
+    # wall 모델 높이: 받침판 윗면 → 카메라 투영 중심 높이(mm). 0이면 base_row_px 고정.
+    # 용기를 조명에 붙이면 가는 용기일수록 멀어져 바닥이 영상에서 위로 온다: 바닥 행 = 광축 행 + F·높이 / 깊이
+    camera_height_mm: float = 0.0
+    center_row_px: float = -1.0          # 광축 행. 음수면 영상 가운데 (카메라 숙임 없다고 봄, 8.8장)
 
     @classmethod
     def from_config(cls, cfg: dict, calib: dict | None = None) -> "MeasureSettings":
@@ -140,6 +151,54 @@ def threshold(img: np.ndarray) -> float:
     if dark.size == 0 or bright.size == 0:
         return float(t)
     return (float(np.median(dark)) + float(np.median(bright))) / 2
+
+
+def _cross_near(row: np.ndarray, x: float, t: float, side: int, a: int, b: int) -> float | None:
+    """row[a:b]에서 값이 t를 지나는 곳 중 x에 가장 가까운 위치(서브픽셀). side −1: 밝→어둡, +1: 어둡→밝."""
+    seg = row[a:b]
+    if seg.size < 2:
+        return None
+    if side < 0:
+        idx = np.flatnonzero((seg[:-1] >= t) & (seg[1:] < t))
+    else:
+        idx = np.flatnonzero((seg[:-1] < t) & (seg[1:] >= t))
+    if idx.size == 0:
+        return None
+    i = int(idx[np.argmin(np.abs(idx + a + 1.0 - x))])
+    va, vb = float(seg[i]), float(seg[i + 1])
+    return a + i + (va - t) / (va - vb) + 0.5
+
+
+def _refine_edges(row: np.ndarray, xl: float, xr: float, gap: int, win: int) -> tuple[float, float]:
+    """거친 윤곽(xl, xr)을 윤곽마다 바로 옆 밝기로 다시 잡는다.
+
+    조명 밝기가 자리마다 다르면(가장자리·아래쪽이 어둡다) 영상 전체 문턱값 하나로는 윤곽이 흐린 폭만큼 치우친다
+    (2026-12-15 실물: 병 아래쪽이 위보다 1.6 % 굵게 나옴). 윤곽마다 바깥 배경(gap~gap+win 화소 밖)과 안쪽
+    (gap~gap+win 화소 안, 가운데를 넘지 않음) 밝기의 가운데 값을 지나는 곳을 ±gap 안에서 찾는다.
+    배경 창이 row 밖으로 나가 반도 안 남거나 지나는 곳이 없으면 그 윤곽은 거친 값을 그대로 쓴다.
+    """
+    if gap <= 0 or win <= 0:
+        return xl, xr
+    n = row.size
+    mid = (xl + xr) / 2
+    out = []
+    for x, side in ((xl, -1), (xr, 1)):
+        xi = int(x)
+        if side < 0:
+            bg = row[max(0, xi - gap - win):max(0, xi - gap)]
+            fg = row[xi + gap:min(int(mid), xi + gap + win)]
+        else:
+            bg = row[min(n, xi + gap):min(n, xi + gap + win)]
+            fg = row[max(int(mid) + 1, xi - gap - win):max(0, xi - gap)]
+        if bg.size < win // 2:
+            out.append(x)
+            continue
+        inner = row[min(xi, int(mid)):max(xi, int(mid)) + 1]
+        fg_level = float(np.median(fg)) if fg.size >= 3 else float(inner.min())
+        t = (float(np.median(bg)) + fg_level) / 2
+        e = _cross_near(row, x, t, side, max(0, xi - gap), min(n, xi + gap + 1))
+        out.append(x if e is None else e)
+    return out[0], out[1]
 
 
 def _row_edges(row: np.ndarray, thr: float) -> tuple[float, float] | None:
@@ -196,14 +255,19 @@ def _wall_diameter(xl, xr, s: MeasureSettings, width: int):
     r = Zc·sinα / cosθc (4장 식), Zc = Zw − r  →  r = Zw·q / (1 + q),  q = sinα / cosθc
     """
     u0 = s.center_col_px if s.center_col_px >= 0 else width / 2
-    tl = np.arctan((np.asarray(xl, float) - u0) / s.focal_px)
-    tr = np.arctan((np.asarray(xr, float) - u0) / s.focal_px)
+    f = _focal(s)
+    tl = np.arctan((np.asarray(xl, float) - u0) / f)
+    tr = np.arctan((np.asarray(xr, float) - u0) / f)
     q = np.sin((tr - tl) / 2) / np.cos((tr + tl) / 2)
     return 2 * s.wall_z_mm * q / (1 + q)
 
 
 def _solve_wall(pin_lr, cont_lr, pin_d, cont_d, width, u0=-1.0):
-    """핀과 용기 윤곽(열)과 실제 지름으로 초점거리(화소)와 뒷면 거리를 구한다. 이분법."""
+    """핀과 용기 윤곽(열)과 실제 지름으로 초점거리(화소)와 뒷면 거리를 구한다. 이분법.
+
+    핀도 용기와 같은 면에 붙어 있을 때만 맞다. 실물에서는 그렇지 않았고(8.4장) 지금 배치도 봉이 조명면에서
+    떨어져 있어(8.8장) calibrate_wall은 이 함수를 쓰지 않는다.
+    """
     def predict(f):
         t = MeasureSettings(scale_model="wall", focal_px=f, wall_z_mm=1.0, center_col_px=u0)
         qp = _wall_diameter(*pin_lr, t, width) / 2      # Zw=1일 때 r/Zw = q/(1+q)
@@ -248,6 +312,7 @@ def _container_edges_at_pin_rows(img, s: MeasureSettings, thr: float) -> tuple[f
         e = _row_edges(region[r], thr)
         if e is None or e[0] <= 0.5 or e[1] >= region.shape[1] - 0.5:
             continue
+        e = _refine_edges(region[r], e[0], e[1], s.edge_gap_px, s.edge_win_px)
         ls.append(e[0] + c0)
         rs.append(e[1] + c0)
     if len(ls) < 0.5 * (y1 - y0):
@@ -319,28 +384,56 @@ def calibrate_center(img: np.ndarray, s: MeasureSettings, container_d_mm: float)
 
 
 def calibrate_wall(img: np.ndarray, s: MeasureSettings, container_d_mm: float) -> WallCalib:
-    """기준 핀(pin_diameter_mm)과 지름을 아는 용기 하나로 wall 모델 값을 구한다.
+    """뒷면을 조명면에 붙인, 지름을 아는 용기 하나로 wall 모델의 면 거리(wall_z_mm)를 구한다.
 
-    용기 지름은 핀 ROI와 같은 행 범위에서 잰다 (카메라 숙임 영향을 줄이려고).
+    용기에서 가장 굵은 곳(조명에 닿는 곳, 약 1 mm 구간의 중앙값)이 container_d_mm라고 본다.
+    초점거리는 설정값(0이면 공칭값)을 그대로 쓴다. 기준 봉은 위치·크기 확인용으로 함께 등록한다
+    (봉이 그 면에 붙어 있다는 보장이 없어서, 8.4장·8.8장).
     """
     if img.ndim != 2:
         img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     thr = threshold(img)
     pc = check_pin(img, s, thr)
     if pc.center_px is None:
-        raise ValueError(f"기준 핀을 찾지 못했습니다: {pc.message}")
-    _, _, y0, y1 = s.pin_roi_px
-    xl, xr = _container_edges_at_pin_rows(img, s, thr)
-    if s.focal_px > 0:
-        # 초점거리를 이미 알면(두 용기로 구함) 기준 용기 하나로 뒷면 거리만 다시 구한다.
-        # 핀은 위치·크기 확인용으로만 등록한다 (핀이 용기 뒷면과 같은 면에 있다는 보장이 없어서, 8.4장)
-        f = s.focal_px
-        unit = MeasureSettings(scale_model="wall", focal_px=f, wall_z_mm=1.0, center_col_px=s.center_col_px)
-        zw = container_d_mm / float(_wall_diameter(xl, xr, unit, img.shape[1]))
-    else:
-        pin_lr = (pc.center_px - pc.width_px / 2, pc.center_px + pc.width_px / 2)
-        f, zw = _solve_wall(pin_lr, (xl, xr), s.pin_diameter_mm, container_d_mm, img.shape[1], s.center_col_px)
-    return WallCalib(f, zw, pc.center_px, pc.width_px, xr - xl, (y0, y1))
+        raise ValueError(f"기준 봉을 찾지 못했습니다: {pc.message}")
+    scan = _scan_edges(img, s, thr)
+    if isinstance(scan, str):
+        raise ValueError(ERRORS[scan])
+    _, rows, lefts, rights = scan
+    q = _center_q(lefts, rights, s, img.shape[1])
+    k, qmax = _widest(q, rows)
+    zw = (container_d_mm / 2) * (1 + qmax) / qmax
+    sel = (rows // WIDEST_STEP).astype(int) == k
+    return WallCalib(_focal(s), zw, pc.center_px, pc.width_px, float(np.median((rights - lefts)[sel])),
+                     (int(rows[sel].min()), int(rows[sel].max()) + 1))
+
+
+WIDEST_STEP = 8          # 가장 굵은 곳을 찾을 때 묶는 행 수 (약 1 mm)
+
+
+def _widest(q: np.ndarray, rows: np.ndarray) -> tuple[int, float]:
+    """WIDEST_STEP 행씩 묶은 중앙값 중 가장 큰 묶음 (번호, q). 윤곽 잡음·먼지 한 줄에 흔들리지 않게."""
+    keys = (rows // WIDEST_STEP).astype(int)
+    best_k, best = -1, -np.inf
+    for k in np.unique(keys):
+        v = float(np.median(q[keys == k]))
+        if v > best:
+            best_k, best = int(k), v
+    return best_k, best
+
+
+def camera_height(top_row: float, depth_mm: float, height_mm: float, s: MeasureSettings, img_h: int) -> float:
+    """높이를 아는 용기의 윗면 행과 축 깊이로 카메라 투영 중심 높이(받침판 위 mm)를 구한다. 광축은 수평으로 본다."""
+    v0 = s.center_row_px if s.center_row_px >= 0 else img_h / 2
+    return height_mm + (top_row - v0) * depth_mm / _focal(s)
+
+
+def calibrate_height(img: np.ndarray, s: MeasureSettings, height_mm: float) -> float:
+    """높이를 아는 불투명 용기(조명에 붙임)로 camera_height_mm를 구한다. wall 모델 보정이 먼저 있어야 한다."""
+    r = measure(img, s)
+    if not r.ok or r.top_row is None or r.depth_mm is None:
+        raise ValueError(r.message or "용기 윗면을 찾지 못했습니다")
+    return camera_height(r.top_row, r.depth_mm, height_mm, s, img.shape[0])
 
 
 def check_pin(img: np.ndarray, s: MeasureSettings, thr: float | None = None) -> PinCheck:
@@ -354,6 +447,7 @@ def check_pin(img: np.ndarray, s: MeasureSettings, thr: float | None = None) -> 
         e = _row_edges(roi[r], thr)
         if e is None or e[0] <= 0 or e[1] >= roi.shape[1]:
             continue
+        e = _refine_edges(roi[r], e[0], e[1], s.edge_gap_px, s.edge_win_px)
         lefts.append(e[0])
         rights.append(e[1])
     if len(lefts) < 20:
@@ -373,37 +467,56 @@ def check_pin(img: np.ndarray, s: MeasureSettings, thr: float | None = None) -> 
     return PinCheck(st, float(dev), float(shift), float(center), float(width), msg)
 
 
-def measure(img: np.ndarray, s: MeasureSettings) -> MeasureResult:
-    if img.ndim != 2:
-        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    thr = threshold(img)
-    pin = check_pin(img, s, thr) if s.pin_check != "off" else None
+def _container_top(region: np.ndarray, thr: float, max_gap: int = 10) -> int | None:
+    """영역 아래 끝(받침판 쪽)에서 이어지는 어두운 행 덩어리의 맨 윗행. 없으면 None.
 
+    조명 위 먼지 같은 작은 점을 용기 윗면으로 잡지 않게 아래 끝에 닿는 덩어리만 본다 (2026-12-15 실물:
+    2 px 먼지 때문에 "윤곽을 찾지 못했습니다"). 투명 입구처럼 몇 줄 비는 곳은 max_gap 행까지 이어 본다.
+    """
+    dark_rows = np.flatnonzero((region < thr).any(axis=1))
+    if dark_rows.size == 0 or dark_rows[-1] < region.shape[0] - 1 - max_gap:
+        return None
+    gaps = np.flatnonzero(np.diff(dark_rows) > max_gap)
+    return int(dark_rows[gaps[-1] + 1]) if gaps.size else int(dark_rows[0])
+
+
+def _scan_edges(img: np.ndarray, s: MeasureSettings, thr: float):
+    """용기 윗면 행과 행마다 윤곽(열)을 돌려준다. 실패하면 ERRORS의 키(str)."""
     c0, c1 = s.container_cols_px
     bottom_row = int(s.row_of(s.ignore_bottom_mm))
     region = img[:bottom_row, c0:c1].astype(np.float32)
-    dark_rows = np.flatnonzero((region < thr).any(axis=1))
-    if dark_rows.size == 0 or s.h_of(dark_rows[0]) < s.min_height_mm:
-        return MeasureResult(False, "no_container", ERRORS["no_container"], pin=pin)
-    top = int(dark_rows[0])
-    top_cut = top == 0          # 윗부분이 영상 밖: 지름은 재고 높이·입구는 비운다
-
+    top = _container_top(region, thr)
+    if top is None or s.h_of(top) < s.min_height_mm:
+        return "no_container"
     rows, lefts, rights = [], [], []
     for r in range(top, bottom_row):
         e = _row_edges(region[r], thr)
         if e is None:
             continue
         if e[0] <= 0.5 or e[1] >= region.shape[1] - 0.5:
-            return MeasureResult(False, "out_of_range", ERRORS["out_of_range"], pin=pin)
+            return "out_of_range"
+        e = _refine_edges(region[r], e[0], e[1], s.edge_gap_px, s.edge_win_px)
         rows.append(r)
         lefts.append(e[0] + c0)
         rights.append(e[1] + c0)
-    rows = np.asarray(rows, dtype=np.float64)
-    lefts = np.asarray(lefts)
-    rights = np.asarray(rights)
-    expected = bottom_row - top
-    if rows.size < 0.9 * expected:
-        return MeasureResult(False, "broken_contour", ERRORS["broken_contour"], pin=pin)
+    if len(rows) < 0.9 * (bottom_row - top):
+        return "broken_contour"
+    return top, np.asarray(rows, dtype=np.float64), np.asarray(lefts), np.asarray(rights)
+
+
+def measure(img: np.ndarray, s: MeasureSettings) -> MeasureResult:
+    if img.ndim != 2:
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    thr = threshold(img)
+    pin = check_pin(img, s, thr) if s.pin_check != "off" else None
+
+    c0 = s.container_cols_px[0]
+    scan = _scan_edges(img, s, thr)
+    if isinstance(scan, str):
+        return MeasureResult(False, scan, ERRORS[scan], pin=pin)
+    top, rows, lefts, rights = scan
+    region = img[:, c0:s.container_cols_px[1]].astype(np.float32)
+    top_cut = top == 0          # 윗부분이 영상 밖: 지름은 재고 높이·입구는 비운다
 
     depth = None
     if s.scale_model == "center":
@@ -420,12 +533,19 @@ def measure(img: np.ndarray, s: MeasureSettings) -> MeasureResult:
         from dataclasses import replace
         s = replace(s, mm_per_px=float(depth / _focal(s)))
     elif s.scale_model == "wall":
-        if s.focal_px <= 0 or s.wall_z_mm <= 0:
-            raise ValueError("wall 모델 보정값(focal_px, wall_z_mm)이 없습니다")
-        diam = _wall_diameter(lefts, rights, s, img.shape[1])
-        # 세로 배율: 용기 중심 깊이의 화소 크기 (카메라 숙임은 무시)
+        if s.wall_z_mm <= 0:
+            raise ValueError("wall 모델 보정값(wall_z_mm)이 없습니다")
+        # 조명에 닿는 것은 가장 굵은 곳: 반지름 R = Zw·q/(1+q) → 축 깊이 Zc = Zw − R = Zw/(1+q최대).
+        # 입구·어깨 같은 가는 행도 같은 축 깊이로 계산한다 (행마다 뒷면이 닿는다고 보면 입구가 약 4 % 커짐)
+        q = _center_q(lefts, rights, s, img.shape[1])
+        depth = s.wall_z_mm / (1 + _widest(q, rows)[1])
+        diam = 2 * depth * q
+        # 세로 배율: 용기 축 깊이의 화소 크기. 바닥 행은 카메라 높이가 있으면 깊이에 따라 (카메라 숙임은 무시)
         from dataclasses import replace
-        s = replace(s, mm_per_px=float((s.wall_z_mm - np.median(diam) / 2) / s.focal_px))
+        s = replace(s, mm_per_px=float(depth / _focal(s)))
+        if s.camera_height_mm > 0:
+            v0 = s.center_row_px if s.center_row_px >= 0 else img.shape[0] / 2
+            s = replace(s, base_row_px=float(v0 + _focal(s) * s.camera_height_mm / depth))
     else:
         diam = (rights - lefts) * s.mm_per_px
 
