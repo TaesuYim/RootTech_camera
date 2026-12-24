@@ -235,11 +235,14 @@ def _bottle_image(x, body_d, neck_d, height, neck_h, f=3600.0, zw=517.0, hc=70.0
     """조명(깊이 zw)에 붙인 병: 몸통 + 입구(같은 축). 광축은 수평, 카메라는 받침판 위 hc mm.
 
     가는 병일수록 축이 멀어져 바닥이 영상에서 위로 온다 (바닥 행 = 가운데 + f·hc / 축 깊이).
+    윗면은 테두리의 앞쪽 끝(카메라보다 높을 때) 또는 뒤쪽 끝(낮을 때)이 가장 위로 보인다.
     """
     import numpy as np
     u0, v0 = width / 2, height_px / 2
     zc = zw - body_d / 2
     row = lambda z: v0 + f * (hc - z) / zc      # noqa: E731  높이 z(mm)의 영상 행
+    rim = zc + (neck_d / 2 if height < hc else -neck_d / 2)
+    top = v0 + f * (hc - height) / rim
     img = np.full((height_px, width), 220.0, dtype=np.float32)
     cols = np.arange(width, dtype=np.float32)
 
@@ -249,7 +252,7 @@ def _bottle_image(x, body_d, neck_d, height, neck_h, f=3600.0, zw=517.0, hc=70.0
     rx, rd, rz = rod
     span(*_cyl_edges(rx, rd / 2, f, rz + rd / 2, u0), 0, height_px)
     span(*_cyl_edges(x, body_d / 2, f, zc + body_d / 2, u0), row(height - neck_h), height_px)
-    span(*_cyl_edges(x, neck_d / 2, f, zc + neck_d / 2, u0), row(height), row(height - neck_h))
+    span(*_cyl_edges(x, neck_d / 2, f, zc + neck_d / 2, u0), top, row(height - neck_h))
     return img.astype(np.uint8)
 
 
@@ -345,3 +348,84 @@ def test_outer_edge_mode(kind):
         assert old.guide_d == pytest.approx(40.0, abs=0.05)             # 불투명은 두 방식이 같다
     else:
         assert not old.ok or abs(old.guide_d - 40.0) > 1.0              # mid는 틀린다
+
+
+def _step_image(steps, x=20.0, tilt_deg=0.0, bias=0.0, f=3566.0, zw=520.0, hc=24.0, width=2448, height_px=2048):
+    """아래로 tilt_deg 숙인 카메라가 본 계단 원통. steps = [(지름, 아래 높이, 위 높이)], 가장 굵은 단 뒷면이 조명에 닿음.
+    bias: 윤곽이 바깥으로 치우친 양 (음수면 실루엣이 작게 보임)."""
+    import cv2
+    import numpy as np
+    u0, v0, th = width / 2, height_px / 2, np.radians(tilt_deg)
+    zc = zw - max(d for d, _, _ in steps) / 2
+    rows = np.arange(height_px) + 0.5
+    drop = np.tan(np.arctan((rows - v0) / f) + th)
+    k = np.cos(th) + drop * np.sin(th)
+    cols = np.arange(width, dtype=np.float64)
+    img = np.full((height_px, width), 220.0)
+    for d, z0, z1 in steps:
+        rim = zc - d / 2 if z1 > hc else zc + d / 2          # 윗면 테두리에서 가장 위로 보이는 점
+        m = (drop >= (hc - z1) / rim) & (drop <= (hc - z0) / zc)
+        xl, xr = _cyl_edges(x, d / 2, 1.0, zc + d / 2, 0.0)
+        a, b = u0 + f * xl / k[m] - bias, u0 + f * xr / k[m] + bias
+        cover = np.clip(np.minimum(cols + 1, b[:, None]) - np.maximum(cols, a[:, None]), 0, 1)
+        img[m] = np.minimum(img[m], 220.0 - 200.0 * cover)
+    return cv2.GaussianBlur(img, (0, 0), 1.2).astype(np.uint8)      # 실물 윤곽의 계단은 2~3 px
+
+
+GAUGE = [(38.0, 0.0, 4.0), (39.73, 4.0, 22.0), (30.01, 22.0, 33.10)]      # 2026-12-24 환봉과 같은 꼴 (아래 단 지름은 근삿값)
+
+
+def _horizon(tilt_deg, f=3566.0):
+    import math
+    return 1024 - f * math.tan(math.radians(tilt_deg))
+
+
+@pytest.fixture
+def step_settings():
+    return MeasureSettings(scale_model="wall", focal_px=3566.0, container_cols_px=(1040, 1940), mm_per_px=0.14,
+                           base_row_px=1130, ignore_bottom_mm=3.0, edge_mode="outer")
+
+
+@pytest.mark.parametrize("tilt,bias", [(0.0, 0.0), (1.1, -1.0)])
+def test_step_gauge_calibration(step_settings, tilt, bias):
+    """계단 시편 하나로 조명면 거리·윤곽 치우침·카메라 높이를 구하면 다른 용기의 지름과 높이가 맞는다."""
+    from dataclasses import replace
+    from roottech.measure.silhouette import calibrate_step
+    s0 = replace(step_settings, horizon_row_px=_horizon(tilt))
+    c = calibrate_step(_step_image(GAUGE, tilt_deg=tilt, bias=bias), s0, 30.01, 39.73, 33.10)
+    assert c.wall_z_mm == pytest.approx(520.0, abs=0.7)
+    assert c.edge_bias_px == pytest.approx(bias, abs=0.25)
+    assert c.camera_height_mm == pytest.approx(24.0, abs=0.15)
+    s = replace(s0, **c.values())
+    for d, neck, h in ((30.0, 18.0, 64.0), (56.0, 18.0, 122.0), (86.0, 80.0, 97.0)):
+        r = measure(_step_image([(d, 0.0, h - 12), (neck, h - 12, h)], x=40.0, tilt_deg=tilt, bias=bias), s)
+        assert r.ok, r.message
+        assert r.max_od == pytest.approx(d, abs=0.12)
+        assert r.guide_d == pytest.approx(d, abs=0.12)
+        assert r.neck_d == pytest.approx(neck, abs=0.15)
+        assert r.height == pytest.approx(h, abs=0.25)
+
+
+def test_tilt_ignored_gives_height_error(step_settings):
+    """숙임 1.1°를 무시하면 시편과 크기가 다른 용기의 높이와 위쪽 지름이 틀린다 (보정값이 필요한 까닭)."""
+    from dataclasses import replace
+    from roottech.measure.silhouette import calibrate_step
+    h_err, d_err = [], []
+    for horizon in (-1.0, _horizon(1.1)):
+        s0 = replace(step_settings, horizon_row_px=horizon)
+        s = replace(s0, **calibrate_step(_step_image(GAUGE, tilt_deg=1.1), s0, 30.01, 39.73, 33.10).values())
+        low = measure(_step_image([(86.0, 0.0, 48.0), (80.0, 48.0, 60.0)], x=40.0, tilt_deg=1.1), s)
+        tall = measure(_step_image([(86.0, 0.0, 118.0), (80.0, 118.0, 130.0)], x=40.0, tilt_deg=1.1), s)
+        h_err.append(abs(low.height - 60.0))
+        d_err.append(abs(tall.neck_d - 80.0))
+    assert h_err[0] > 0.5 and h_err[1] < 0.15
+    assert d_err[0] > 0.25 and d_err[1] < 0.1
+
+
+def test_step_gauge_wrong_size(step_settings):
+    """시편이 아닌 것(단이 하나)이나 틀린 지름이면 보정하지 않고 알려 준다."""
+    from roottech.measure.silhouette import calibrate_step
+    with pytest.raises(ValueError):
+        calibrate_step(_step_image([(39.73, 0.0, 33.1)]), step_settings, 30.01, 39.73, 33.10)
+    with pytest.raises(ValueError):
+        calibrate_step(_step_image(GAUGE), step_settings, 25.0, 39.73, 33.10)

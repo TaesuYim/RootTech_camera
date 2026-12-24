@@ -13,7 +13,8 @@
   모든 행(입구·어깨 포함)을 그 깊이로 계산한다. 바닥 행은 카메라 높이(camera_height_mm)가 있으면 깊이마다 계산한다.
   초점거리는 공칭값(또는 두 용기 이상으로 맞춘 값)을 쓴다. 기준 봉은 지름 계산에 쓰지 않고 카메라가 움직였는지
   확인하는 데만 쓴다. 용기가 모두 넓어서(200 px 넘음) 윤곽 치우침의 영향이 작다.
-카메라 숙임은 아직 보정하지 않는다.
+카메라 숙임은 wall 모델에서만 넣는다: horizon_row_px(카메라와 같은 높이가 보이는 행)가 있으면 행마다 광축 방향 깊이와
+높이를 그만큼 고친다 (2026-12-24, 8.10장). 높이는 윗면 테두리의 앞·뒤 끝 깊이로 계산한다.
 
 흐름: 이진화(Otsu) → 행마다 왼쪽·오른쪽 윤곽(거친 값) → 윤곽마다 옆 밝기로 다시 잡기(서브픽셀) → 높이별 지름 곡선 →
 가이드 높이 지름, 최대 외경, 전체 높이, 입구 지름. 기준 핀은 따로 확인한다.
@@ -123,7 +124,10 @@ class MeasureSettings:
     # wall 모델 높이: 받침판 윗면 → 카메라 투영 중심 높이(mm). 0이면 base_row_px 고정.
     # 용기를 조명에 붙이면 가는 용기일수록 멀어져 바닥이 영상에서 위로 온다: 바닥 행 = 광축 행 + F·높이 / 깊이
     camera_height_mm: float = 0.0
-    center_row_px: float = -1.0          # 광축 행. 음수면 영상 가운데 (카메라 숙임 없다고 봄, 8.8장)
+    center_row_px: float = -1.0          # 광축 행. 음수면 영상 가운데
+    # 지평선 행: 카메라 투영 중심과 같은 높이가 보이는 행. 광축 행보다 위(작음)면 카메라가 아래로 숙은 것.
+    # 음수면 광축 행과 같다(숙임 없음). wall 모델에서만 쓴다 (2026-12-24, 8.10장)
+    horizon_row_px: float = -1.0
 
     @classmethod
     def from_config(cls, cfg: dict, calib: dict | None = None) -> "MeasureSettings":
@@ -233,16 +237,46 @@ def _focal(s: MeasureSettings) -> float:
     return s.focal_px if s.focal_px > 0 else NOMINAL_FOCAL_PX
 
 
-def _center_q(xl, xr, s: MeasureSettings, width: int):
+def _optical_row(s: MeasureSettings, img_h: int) -> float:
+    return s.center_row_px if s.center_row_px >= 0 else img_h / 2
+
+
+def _pitch(s: MeasureSettings, img_h: int) -> float:
+    """카메라가 아래로 숙은 각(rad). horizon_row_px가 없으면 0."""
+    if s.horizon_row_px < 0:
+        return 0.0
+    return float(np.arctan((_optical_row(s, img_h) - s.horizon_row_px) / _focal(s)))
+
+
+def _drop(rows, s: MeasureSettings, img_h: int):
+    """행 → 수평 거리 1 mm마다 카메라보다 내려가는 양 (tan). 위쪽은 음수."""
+    a = np.arctan((np.asarray(rows, float) - _optical_row(s, img_h)) / _focal(s))
+    return np.tan(a + _pitch(s, img_h))
+
+
+def _row_of_drop(t: float, s: MeasureSettings, img_h: int) -> float:
+    """_drop의 역함수."""
+    return float(_optical_row(s, img_h) + _focal(s) * np.tan(np.arctan(t) - _pitch(s, img_h)))
+
+
+def _wall_q(lefts, rights, rows, s: MeasureSettings, shape: tuple[int, int]):
+    """wall 모델의 q. 카메라가 숙었으면 행마다 광축 방향 깊이가 수평 거리의 (cosθ + t·sinθ)배라 열 좌표에 곱한다."""
+    h, w = shape
+    th = _pitch(s, h)
+    k = np.cos(th) + _drop(np.asarray(rows, float) + 0.5, s, h) * np.sin(th)
+    return _center_q(lefts, rights, s, w, k)
+
+
+def _center_q(xl, xr, s: MeasureSettings, width: int, k=1.0):
     """윤곽 열 → q = sinα / cosθc. 원통 중심 깊이 Zc에서 반지름 r = Zc·q (4장 식).
 
-    윤곽 치우침(edge_bias_px)만큼 양쪽 윤곽을 안쪽으로 옮긴 뒤 계산한다.
+    윤곽 치우침(edge_bias_px)만큼 양쪽 윤곽을 안쪽으로 옮긴 뒤 계산한다. k: 카메라 숙임 배율 (_wall_q).
     """
     u0 = s.center_col_px if s.center_col_px >= 0 else width / 2
     f = _focal(s)
     b = s.edge_bias_px
-    tl = np.arctan((np.asarray(xl, float) + b - u0) / f)
-    tr = np.arctan((np.asarray(xr, float) - b - u0) / f)
+    tl = np.arctan((np.asarray(xl, float) + b - u0) / f * k)
+    tr = np.arctan((np.asarray(xr, float) - b - u0) / f * k)
     return np.sin((tr - tl) / 2) / np.cos((tr + tl) / 2)
 
 
@@ -405,7 +439,7 @@ def calibrate_wall(img: np.ndarray, s: MeasureSettings, container_d_mm: float) -
     if isinstance(scan, str):
         raise ValueError(ERRORS[scan])
     _, rows, lefts, rights = scan
-    q = _center_q(lefts, rights, s, img.shape[1])
+    q = _wall_q(lefts, rights, rows, s, img.shape)
     k, qmax = _widest(q, rows)
     zw = (container_d_mm / 2) * (1 + qmax) / qmax
     sel = (rows // WIDEST_STEP).astype(int) == k
@@ -427,18 +461,101 @@ def _widest(q: np.ndarray, rows: np.ndarray) -> tuple[int, float]:
     return best_k, best
 
 
-def camera_height(top_row: float, depth_mm: float, height_mm: float, s: MeasureSettings, img_h: int) -> float:
-    """높이를 아는 용기의 윗면 행과 축 깊이로 카메라 투영 중심 높이(받침판 위 mm)를 구한다. 광축은 수평으로 본다."""
-    v0 = s.center_row_px if s.center_row_px >= 0 else img_h / 2
-    return height_mm + (top_row - v0) * depth_mm / _focal(s)
+def _rim_depth(t: float, depth_mm: float, rim_d_mm: float) -> float:
+    """윗면 테두리에서 영상의 가장 위로 보이는 점까지 수평 거리. 카메라보다 높으면(t < 0) 앞쪽 끝, 낮으면 뒤쪽 끝."""
+    return depth_mm - rim_d_mm / 2 if t < 0 else depth_mm + rim_d_mm / 2
 
 
 def calibrate_height(img: np.ndarray, s: MeasureSettings, height_mm: float) -> float:
-    """높이를 아는 불투명 용기(조명에 붙임)로 camera_height_mm를 구한다. wall 모델 보정이 먼저 있어야 한다."""
+    """높이를 아는 용기(조명에 붙임)로 받침판 위 카메라 투영 중심 높이(camera_height_mm)를 구한다.
+
+    wall 모델 보정이 먼저 있어야 한다. 받침판을 바꾸면 이 값을 다시 구한다.
+    """
     r = measure(img, s)
-    if not r.ok or r.top_row is None or r.depth_mm is None:
+    if not r.ok or r.top_row is None or r.depth_mm is None or r.neck_d is None:
         raise ValueError(r.message or "용기 윗면을 찾지 못했습니다")
-    return camera_height(r.top_row, r.depth_mm, height_mm, s, img.shape[0])
+    t = float(_drop(r.top_row, s, img.shape[0]))
+    return height_mm + t * _rim_depth(t, r.depth_mm, r.neck_d)
+
+
+@dataclass
+class StepCalib:
+    wall_z_mm: float
+    edge_bias_px: float
+    camera_height_mm: float
+    focal_px: float
+    horizon_row_px: float
+    depth_mm: float                      # 시편 축 깊이
+    width_px: tuple[float, float]        # 위 단, 넓은 단의 겉보기 폭
+
+    def values(self) -> dict:
+        return {"scale_model": "wall", "focal_px": self.focal_px, "wall_z_mm": self.wall_z_mm,
+                "edge_bias_px": self.edge_bias_px, "camera_height_mm": self.camera_height_mm,
+                "horizon_row_px": self.horizon_row_px}
+
+
+STEP_MARGIN = 0.15        # 계단 시편: 단마다 위아래 이 비율의 행은 모서리라 쓰지 않는다
+
+
+def _step_rows(w: np.ndarray, rows: np.ndarray, top_d: float, wide_d: float) -> tuple[np.ndarray, np.ndarray]:
+    """행마다 폭으로 위 단과 넓은 단의 행을 고른다 (불리언 배열 두 개). 다른 단(예: 맨 아래 작은 단)은 뺀다."""
+    w_wide = _widest(w, rows)[1]
+    out = []
+    for target in (w_wide * top_d / wide_d, w_wide):
+        idx = np.flatnonzero(np.abs(w / target - 1) < 0.015)     # 두 단 비율 오차 여유 1.5 %
+        if idx.size == 0:
+            raise ValueError("계단 시편의 두 단을 찾지 못했습니다. 지름 값과 시편 위치를 확인하세요")
+        run = max(np.split(idx, np.flatnonzero(np.diff(idx) > 3) + 1), key=len)
+        cut = int(len(run) * STEP_MARGIN)
+        run = run[cut:len(run) - cut]
+        if len(run) < 20:
+            raise ValueError("계단 시편의 단이 너무 짧게 보입니다")
+        m = np.zeros(w.size, bool)
+        m[run] = True
+        out.append(m)
+    return out[0], out[1]
+
+
+def calibrate_step(img: np.ndarray, s: MeasureSettings, top_d_mm: float, wide_d_mm: float,
+                   height_mm: float) -> StepCalib:
+    """계단 시편 하나(조명에 붙임)로 wall 모델 값과 카메라 높이를 함께 구한다 (8.10장).
+
+    위 단(top_d_mm)과 가장 넓은 단(wide_d_mm)은 같은 축이므로 깊이가 같다. 두 지름에서 나온 깊이가 같아지는 값이
+    윤곽 치우침이고, 넓은 단 뒷면이 조명에 닿으므로 조명면 거리 = 축 깊이 + 넓은 단 반지름이다.
+    전체 높이(height_mm)로 받침판 위 카메라 높이를 구한다. 초점거리와 지평선 행은 설정값을 그대로 쓴다.
+    """
+    from dataclasses import replace
+    if img.ndim != 2:
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    scan = _scan_edges(img, s, threshold(img))
+    if isinstance(scan, str):
+        raise ValueError(ERRORS[scan])
+    _, rows, lefts, rights = scan
+    w = rights - lefts
+    m_top, m_wide = _step_rows(w, rows, top_d_mm, wide_d_mm)
+
+    def depths(b):
+        q = _wall_q(lefts, rights, rows, replace(s, edge_bias_px=b), img.shape)
+        return top_d_mm / 2 / float(np.median(q[m_top])), wide_d_mm / 2 / float(np.median(q[m_wide]))
+
+    # 치우침이 커지면 가는 단의 폭이 상대적으로 더 줄어 그쪽 깊이가 더 커진다 (차이가 단조 증가)
+    diff = lambda b: depths(b)[0] - depths(b)[1]      # noqa: E731
+    lo, hi = -5.0, 5.0
+    if not diff(lo) < 0 < diff(hi):
+        raise ValueError("두 단의 지름이 영상과 맞지 않습니다. 지름 값과 시편 위치를 확인하세요")
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        if diff(mid) < 0:
+            lo = mid
+        else:
+            hi = mid
+    b = (lo + hi) / 2
+    zc = depths(b)[1]
+    zw = zc + wide_d_mm / 2
+    cal = replace(s, scale_model="wall", focal_px=_focal(s), wall_z_mm=zw, edge_bias_px=b)
+    hc = calibrate_height(img, cal, height_mm)
+    return StepCalib(zw, b, hc, _focal(s), s.horizon_row_px, zc,
+                     (float(np.median(w[m_top])), float(np.median(w[m_wide]))))
 
 
 def check_pin(img: np.ndarray, s: MeasureSettings, thr: float | None = None) -> PinCheck:
@@ -627,28 +744,42 @@ def measure(img: np.ndarray, s: MeasureSettings) -> MeasureResult:
             raise ValueError("wall 모델 보정값(wall_z_mm)이 없습니다")
         # 조명에 닿는 것은 가장 굵은 곳: 반지름 R = Zw·q/(1+q) → 축 깊이 Zc = Zw − R = Zw/(1+q최대).
         # 입구·어깨 같은 가는 행도 같은 축 깊이로 계산한다 (행마다 뒷면이 닿는다고 보면 입구가 약 4 % 커짐)
-        q = _center_q(lefts, rights, s, img.shape[1])
+        q = _wall_q(lefts, rights, rows, s, img.shape)
         depth = s.wall_z_mm / (1 + _widest(q, rows)[1])
         diam = 2 * depth * q
-        # 세로 배율: 용기 축 깊이의 화소 크기. 바닥 행은 카메라 높이가 있으면 깊이에 따라 (카메라 숙임은 무시)
+        # 세로 배율: 용기 축 깊이의 화소 크기. 바닥 행은 카메라 높이가 있으면 깊이에 따라 달라진다
         from dataclasses import replace
         s = replace(s, mm_per_px=float(depth / _focal(s)))
         if s.camera_height_mm > 0:
-            v0 = s.center_row_px if s.center_row_px >= 0 else img.shape[0] / 2
-            s = replace(s, base_row_px=float(v0 + _focal(s) * s.camera_height_mm / depth))
+            s = replace(s, base_row_px=_row_of_drop(s.camera_height_mm / depth, s, img.shape[0]))
     else:
         diam = (rights - lefts) * s.mm_per_px
 
-    # 맨 윗줄: 윗면이 걸친 화소의 밝기로 서브픽셀 위치를 구한다
+    # 윗면: 가운데 열들에서 윗면 앞뒤 몇 줄이 덮인 비율을 더해 서브픽셀 위치를 구한다. 윤곽이 몇 줄에 걸쳐 흐려도
+    # 치우치지 않는다 (맨 윗줄 하나만 보면 흐린 만큼 위로 잡힘, 2026-12-24 약 0.3 px)
     col_mid = int(round((lefts[0] + rights[0]) / 2)) - c0
-    at = float(region[top, col_mid])
+    mid = region[:, max(0, col_mid - 10):col_mid + 11].mean(axis=1)
     bg = float(np.median(region[max(0, top - 20):max(1, top - 5), :]))
-    fg = float(np.median(region[top + 5:top + 15, col_mid])) if top + 15 < region.shape[0] else at
-    frac = np.clip((bg - at) / max(bg - fg, 1e-6), 0, 1)   # 맨 윗줄 화소를 덮은 비율
-    top_edge = top + 1 - frac
-    height = s.h_of(top_edge)
+    if top + 15 < region.shape[0]:
+        fg = float(np.median(mid[top + 5:top + 15]))
+        r0, r1 = max(0, top - 4), top + 5
+        cover = np.clip((bg - mid[r0:r1]) / max(bg - fg, 1e-6), 0, 1)
+        top_edge = r1 - float(cover.sum())
+    else:
+        top_edge = float(top)
+    # 행 ↔ 높이. 카메라 높이를 알면(wall) 용기 축 깊이에서 각도로, 아니면 바닥 행과 배율로
+    angular = s.scale_model == "wall" and s.camera_height_mm > 0
+    if angular:
+        def h_of(row):
+            return s.camera_height_mm - depth * _drop(row, s, img.shape[0])
 
-    hts = s.h_of(rows + 0.5)
+        def row_of(h):
+            return _row_of_drop((s.camera_height_mm - h) / depth, s, img.shape[0])
+    else:
+        h_of, row_of = s.h_of, s.row_of
+    height = h_of(top_edge)          # 용기 축 깊이로 본 윗면 높이 (아래 구간들의 기준)
+
+    hts = h_of(rows + 0.5)
 
     # 1 mm 간격 곡선 (구간 중앙값)
     bins = np.arange(np.floor(hts.min()), np.ceil(hts.max()) + 1, 1.0)
@@ -675,15 +806,22 @@ def measure(img: np.ndarray, s: MeasureSettings) -> MeasureResult:
     nm = (hts <= height - 0.5) & (hts >= height - s.neck_band_mm)
     neck_d = float(np.median(diam[nm])) if nm.any() and not top_cut else None
 
+    # 전체 높이: 영상의 윗면은 테두리의 앞쪽 끝(카메라보다 높을 때) 또는 뒤쪽 끝(낮을 때)이다 (8.8·8.10장).
+    # 축 깊이로 보면 넓은 용기일수록 틀린다 (2026-12-17 실물 +0.9~+1.7 mm)
+    total = height
+    if angular and neck_d is not None:
+        t = float(_drop(top_edge, s, img.shape[0]))
+        total = s.camera_height_mm - t * _rim_depth(t, depth, neck_d)
+
     step = max(1, rows.size // 400)
     return MeasureResult(
         ok=True, guide_d=guide_d, guide_h=s.guide_height_mm, max_od=max_od, max_od_h=max_h,
-        height=None if top_cut else float(height), neck_d=neck_d, profile_h=prof_h, profile_d=prof_d, pin=pin,
+        height=None if top_cut else float(total), neck_d=neck_d, profile_h=prof_h, profile_d=prof_d, pin=pin,
         low_for_guide=low, top_cut=top_cut,
         message="용기 윗부분이 화면 밖이라 높이·입구 지름은 잴 수 없습니다" if top_cut else "",
         edge_rows=rows[::step], edge_left=lefts[::step], edge_right=rights[::step],
-        top_row=None if top_cut else float(top_edge), guide_row=s.row_of(s.guide_height_mm), max_row=s.row_of(max_h),
-        neck_row=None if top_cut else s.row_of(height - s.neck_band_mm / 2), depth_mm=depth,
+        top_row=None if top_cut else float(top_edge), guide_row=row_of(s.guide_height_mm), max_row=row_of(max_h),
+        neck_row=None if top_cut else row_of(height - s.neck_band_mm / 2), depth_mm=depth,
     )
 
 
