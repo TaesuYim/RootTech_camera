@@ -50,8 +50,8 @@ def test_measure_and_send(qtbot, app_env):
     assert run.result.guide_d == pytest.approx(52.3, abs=0.05)
     assert run.b_send.isEnabled()
     s1, s2, s3 = run.fill.speeds                # 충진 속도 3단계 (임시 계산)
-    assert s1 == 200 and s3 < s2 < 100
-    assert run.fill_val.text() == run.fill.text()
+    assert s1 == 20 and s3 < s2 < 10
+    assert run.fill_val.text() == run.fill.text("·")
     run.send()
     qtbot.waitUntil(lambda: run.state == "전송 완료", timeout=5000)
     assert sim.get("container_od") == pytest.approx(52.3)
@@ -59,7 +59,7 @@ def test_measure_and_send(qtbot, app_env):
     qtbot.waitUntil(lambda: "가이드 도달" in run.status_label.text(), timeout=8000)
     rows = ctx.history.query()
     assert rows[0].sent == "성공" and rows[0].sent_value == pytest.approx(52.3)
-    assert rows[0].sent_items == "D2100 D2006 D2010 D2012" and rows[0].fill_speeds == f"{s1}/{s2}/{s3}"
+    assert rows[0].sent_items == "D2050 D2006 D2010 D2012" and rows[0].fill_speeds == f"{s1}/{s2}/{s3}"
     assert rows[0].image and (ctx.history.img_dir / rows[0].image).exists()
     assert sim.requests(fc=6) == []
     qtbot.waitUntil(lambda: run.fill_cur.text() == f"PLC {s1}·{s2}·{s3}", timeout=3000)   # 다시 읽은 PLC 값
@@ -100,13 +100,13 @@ def test_prepare_returns_to_preview(qtbot, app_env, monkeypatch):
 
 
 def test_send_guide_only_when_fill_blocked(qtbot, app_env, monkeypatch):
-    """충진 속도만 막히면(업체가 D2100만 허용한 경우) 가이드 지름만 보내고 그 사실을 알린다."""
+    """충진 속도만 막히면(D2050만 허용한 경우) 가이드 지름만 보내고 그 사실을 알린다."""
     win, ctx, sim = app_env
     run = win.screens["run"]
     wait_plc(qtbot, ctx)
     orig = ctx.plc.write_block_reason
     monkeypatch.setattr(ctx.plc, "write_block_reason",
-                        lambda key: "D2006의 배율이 가정값이라 쓰지 않습니다. 업체 답을 받으면" if key.startswith("rise") else orig(key))
+                        lambda key: "업체 확인 전이라 D2006에 안 씁니다. 업체 답을 받으면" if key.startswith("rise") else orig(key))
     texts = []
     monkeypatch.setattr(W, "confirm", lambda _p, _t, text, **k: texts.append(text) or True)
     run.start_measure()
@@ -114,9 +114,46 @@ def test_send_guide_only_when_fill_blocked(qtbot, app_env, monkeypatch):
     assert run.b_send.isEnabled() and "충진 속도는 보내지 않음" in run.reason.text()
     run.send()
     qtbot.waitUntil(lambda: run.state == "전송 완료", timeout=5000)
-    assert "D2100" in texts[0] and "충진 속도는 보내지 않음" in texts[0]
-    assert sim.get("rise1_speed") == 200 and sim.get("rise3_speed") == 50   # 시작값 그대로
-    assert ctx.history.query()[0].sent_items == "D2100"
+    assert "D2050" in texts[0] and "충진 속도는 보내지 않음" in texts[0]
+    assert sim.get("rise1_speed") == 20 and sim.get("rise3_speed") == 5   # 시작값 그대로
+    assert ctx.history.query()[0].sent_items == "D2050"
+
+
+def test_real_mode_allow_write(qtbot, app_env, monkeypatch):
+    """실제 PLC 모드: 기본은 전송 버튼이 꺼지고, allow_write에 적으면 용기 직경(D2050)만 보낸다."""
+    win, ctx, sim = app_env
+    run = win.screens["run"]
+    ctx.config.save_local("plc", {"mode": "real"})
+    ctx.apply_config()
+    wait_plc(qtbot, ctx, ("ok",))
+    run.start_measure()
+    qtbot.waitUntil(lambda: run.state == "측정 완료", timeout=5000)
+    assert not run.b_send.isEnabled() and "D2050" in run.reason.text()
+    ctx.config.save_local("plc", {"allow_write": ["container_od"]})
+    ctx.apply_config()
+    qtbot.waitUntil(run.b_send.isEnabled, timeout=5000)
+    texts = []
+    monkeypatch.setattr(W, "confirm", lambda _p, _t, text, **k: texts.append(text) or True)
+    run.send()
+    qtbot.waitUntil(lambda: run.state == "전송 완료", timeout=5000)
+    assert "→ D2050" in texts[0] and "자동선택" in texts[0] and "충진 속도는 보내지 않음" in texts[0]
+    assert sim.get("container_od") == pytest.approx(52.3)
+    assert sim.get("rise1_speed") == 20 and len(sim.requests(fc=16)) == 1
+
+
+def test_guide_target_applied_but_not_moved(qtbot, app_env):
+    """실제 충진기처럼 가이드 목표(D460)만 바뀌고 가이드가 움직이지 않으면 경고 대신 그 사실을 알린다."""
+    win, ctx, sim = app_env
+    run = win.screens["run"]
+    wait_plc(qtbot, ctx)
+    ctx.config["plc"]["guide_wait_s"] = 1.0
+    sim.set_guide_stuck(True)
+    run.start_measure()
+    qtbot.waitUntil(lambda: run.state == "측정 완료", timeout=5000)
+    run.send()
+    qtbot.waitUntil(lambda: "가이드 목표 52.3 적용" in run.status_label.text(), timeout=5000)
+    qtbot.waitUntil(lambda: "아직 움직이지 않았습니다 (지금 50.0 mm)" in run.reason.text(), timeout=5000)
+    assert run.state == "전송 완료"
 
 
 def test_send_stops_on_failure(qtbot, app_env):
@@ -131,9 +168,9 @@ def test_send_stops_on_failure(qtbot, app_env):
     qtbot.waitUntil(lambda: run.state == "전송 실패", timeout=5000)
     assert "2차 충진 속도" in run.status_label.text() and "앞의 2개" in run.status_label.text()
     assert run.b_send.text() == "다시 전송"
-    assert sim.get("rise3_speed") == 50                              # 실패 뒤로는 쓰지 않음
+    assert sim.get("rise3_speed") == 5                              # 실패 뒤로는 쓰지 않음
     r = ctx.history.query()[0]
-    assert r.sent.startswith("실패") and r.sent_items == "D2100 D2006"
+    assert r.sent.startswith("실패") and r.sent_items == "D2050 D2006"
 
 
 def test_light_starts_off_and_toggles(qtbot, app_env):
@@ -183,7 +220,7 @@ def test_settings_hide_dummies(qtbot, app_env):
 
 
 def test_send_blocked_in_real_mode(qtbot, app_env):
-    """실제 PLC 모드: D2100 배율이 가정이라 전송 버튼이 막히고 이유가 보인다."""
+    """실제 PLC 모드: 용기 직경이 쓰기 보류(hold)라 전송 버튼이 막히고 이유가 보인다."""
     win, ctx, sim = app_env
     ctx.config.save_local("plc", {"mode": "real"})
     ctx.apply_config()
@@ -192,7 +229,7 @@ def test_send_blocked_in_real_mode(qtbot, app_env):
     run.start_measure()
     qtbot.waitUntil(lambda: run.state == "측정 완료", timeout=5000)
     assert not run.b_send.isEnabled()
-    assert "배율" in run.reason.text()
+    assert "업체 확인 전" in run.reason.text()
     assert sim.requests(fc=16) == []
 
 

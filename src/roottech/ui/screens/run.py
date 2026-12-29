@@ -20,6 +20,7 @@ from roottech.ui.style import BAD, BODY_H, GAP_TIGHT, MUTED, OK, TOUCH, WARN
 # 상태. 측정 준비(IDLE)와 측정 실패에서만 실시간 미리보기를 보인다
 IDLE, MEASURING, DONE, FAILED, SENDING, SENT, SEND_FAILED = (
     "측정 준비", "측정 중", "측정 완료", "측정 실패", "전송 중", "전송 완료", "전송 실패")
+GUIDE_WAIT_NOTE = "충진기가 값을 받았습니다. 가이드 이동을 기다리는 중"
 RESULT_STATES = (DONE, SENT, SEND_FAILED)     # 측정 결과(정지 영상)를 보이는 상태: 버튼이 [측정 준비]
 READY_TEXT = "용기를 조명 가운데에 붙여 놓고 [측정]을 누르세요"
 
@@ -113,7 +114,7 @@ class RunScreen(QWidget):
         n = W.cell("충진 속도(전송)", w=180, h=RH)
         n.setStyleSheet("background: #ffe082; font-weight: bold;")
         self.fill_val = W.out_box("-", h=RH)
-        self.fill_val.setStyleSheet("font-size: 26px;")
+        self.fill_val.setStyleSheet("font-size: 20px;")      # 1024 폭에서 "20.0·20.0·20.0"까지 들어가게
         self.fill_cur = W.cell("", h=RH)
         grid.addWidget(n, 6, 0)
         grid.addWidget(self.fill_val, 6, 1)
@@ -176,8 +177,8 @@ class RunScreen(QWidget):
         self._update_buttons()
 
     def _send_plan(self) -> list[SendItem]:
-        """[PLC 전송]으로 보낼 항목: 가이드 지름(D2100)과 충진 속도 1·2·3차. 측정이 성공했을 때만 부른다.
-        실제 PLC 모드에서는 맵의 가정 항목이 막힌다 (지금은 넷 다)."""
+        """[PLC 전송]으로 보낼 항목: 가이드 지름(D2050)과 충진 속도 1·2·3차. 측정이 성공했을 때만 부른다.
+        실제 PLC 모드에서는 맵의 쓰기 보류(hold) 항목이 막힌다 (설정 plc.allow_write에 적은 항목은 보낸다)."""
         r = self.result
         gh = self.ctx.config["measure"]["guide_height_mm"]
         plc = self.ctx.plc
@@ -337,7 +338,7 @@ class RunScreen(QWidget):
             else:
                 ref_c.setText("-" if ref is None else f"{ref:.1f}")
                 diff_c.setText(f"{val - ref:+.1f}" if val is not None and ref is not None else "")
-        self.fill_val.setText(self.fill.text() if self.fill is not None else "-")
+        self.fill_val.setText(self.fill.text("·") if self.fill is not None else "-")
         self._show_fill_current()
         if r is not None and r.pin is not None:
             color = {"ok": OK, "warn": WARN, "block": BAD}[r.pin.status]
@@ -350,7 +351,7 @@ class RunScreen(QWidget):
     def _show_fill_current(self):
         """PLC에 지금 들어 있는 1·2·3차 속도."""
         cur = [self.ctx.plc_vals.get(k) for k in FILL_KEYS]
-        text = "·".join("-" if v is None else f"{v:g}" for v in cur) if any(v is not None for v in cur) else "-"
+        text = "·".join("-" if v is None else f"{v:.1f}" for v in cur) if any(v is not None for v in cur) else "-"
         self.fill_cur.setText(f"PLC {text}")
 
     def pick_product(self):
@@ -404,12 +405,13 @@ class RunScreen(QWidget):
         if guide:
             lines.append(f"{guide.label} {guide.value:.1f} mm → {addr(guide.key)}")
         if fills:
-            lines.append(f"충진 속도 {'·'.join(f'{it.value:g}' for it in fills)} → "
+            lines.append(f"충진 속도 {'·'.join(f'{it.value:.1f}' for it in fills)} → "
                          f"{'·'.join(addr(it.key) for it in fills)} (임시 계산)")
         if skipped:
             lines.append(self._skipped_text(skipped))
         if guide:
             lines.append("충진기 용기설정이 자동선택인지 확인하세요.")
+            lines.append("가이드가 움직일 수 있습니다. 주변에 손이 없는지 확인하세요.")
         if self.ctx.states["plc"].state == "sim":
             lines.append("(지금은 PLC 시뮬레이터에 연결되어 있습니다)")
         if not W.confirm(self, "PLC 전송", "\n".join(lines), ok_text="전송"):
@@ -491,11 +493,24 @@ class RunScreen(QWidget):
         if g is not None and abs(g - self.sent_value) <= tol:
             self.guide_timer.stop()
             self._set_state(SENT, f"{base}. 가이드 도달 {g:.1f} mm", OK)
-        elif time.monotonic() > (self.guide_deadline or 0):
-            self.guide_timer.stop()
-            self._set_state(SENT, f"{base}. 가이드 미도달 (충진기 확인)", WARN)
-            self._sent_note = f"가이드가 {self.sent_value:.1f} mm에 {self.ctx.config['plc'].get('guide_wait_s', 10):g}초 안에 오지 않았습니다"
-            self._update_buttons()
+            return
+        # 충진기는 값을 받으면 가이드 목표(D460)를 바로 바꾸지만 가이드는 바로 움직이지 않을 수 있다 (2026-12-28).
+        # 목표가 바뀌었으면 전송은 된 것이다
+        t = self.ctx.plc_vals.get("guide_target")
+        applied = t is not None and abs(t - self.sent_value) <= tol
+        if time.monotonic() <= (self.guide_deadline or 0):
+            if applied and self._sent_note != GUIDE_WAIT_NOTE:
+                self._sent_note = GUIDE_WAIT_NOTE
+                self._set_state(SENT, f"{base}. 가이드 목표 {t:.1f} 적용", OK)
+            return
+        self.guide_timer.stop()
+        now = "-" if g is None else f"{g:.1f}"
+        if applied:
+            self._sent_note = f"가이드가 아직 움직이지 않았습니다 (지금 {now} mm)"
+            self._set_state(SENT, f"{base}. 가이드 목표 {t:.1f} 적용", OK)
+        else:
+            self._sent_note = f"가이드 목표가 {self.sent_value:.1f} mm로 바뀌지 않았습니다. 충진기가 자동선택인지 확인하세요"
+            self._set_state(SENT, f"{base}. 가이드 미적용 (충진기 확인)", WARN)
 
     def _on_notice(self, text: str):
         if self.state in (IDLE, FAILED):

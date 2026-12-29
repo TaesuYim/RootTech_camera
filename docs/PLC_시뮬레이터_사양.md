@@ -13,7 +13,7 @@
 
 | 항목 | 결정 |
 |---|---|
-| 흉내 낼 범위 | 값 저장 + D2100을 받으면 가이드가 그 위치로 움직이며 D2110이 바뀌는 동작 |
+| 흉내 낼 범위 | 값 저장 + 용기 직경(D2050)을 받으면 가이드 목표(D460)가 바뀌고, 가이드가 그 위치로 움직이며 D120이 바뀌는 동작 |
 | 화면 | 레지스터를 보고 고칠 수 있는 작은 창 + 창 없이 도는 모드(자동 테스트용) |
 | 주소 맵 | 설정 파일. 비전 프로그램과 **같은 파일**을 쓴다 |
 | 실제 PLC 흉내 | FC06 거부, 연결 끊김·응답 지연·무응답·오류 응답을 일부러 낼 수 있게 |
@@ -25,47 +25,21 @@
 비전 프로그램과 시뮬레이터가 함께 읽는 파일이다. 위치: `config/plc_map.yaml` (아래 내용으로 만들었다).
 
 ```yaml
-# 충진기 PLC 주소 맵
-# assumed: true 는 업체 확인 전 가정값이다.
-#   - 시뮬레이터에서는 쓴다.
-#   - 비전 프로그램은 실제 PLC에 연결됐을 때 assumed 항목에 쓰지 않는다.
-
-conversion:
-  table: holding          # 보유 레지스터 (FC03 읽기, FC16 쓰기)
-  d_offset: 0             # 레지스터 번호 = D번호 - d_offset  (가정. XG5000 Modbus 설정의 워드 영역 시작 주소)
-  word_order: low_first   # DOUBLE WORD의 하위 워드가 앞 주소 (가정. LS PLC의 일반적인 방식)
-  signed: true            # 32비트 부호 있는 정수 (가정)
-  unit_id: 1              # 국번 (가정)
+conversion: {table: holding, d_offset: 0, word_order: low_first, signed: true, unit_id: 1}
 
 items:
-  # 피스톤 (충진 서보): 흡입량과 3단계 토출. 업체 맵에 있음. 위치는 읽기만
-  # 1·2·3차 상승 속도는 비전이 계산해 보낼 자리 (2026-12-14, 임시 계산식). 쓰기 허용·단위 확인 전이라 assumed_scale
-  - {key: fill_down_pos,   label: 충진 하강 위치(흡입량), addr: D2000, type: dword, scale: 1,  unit: raw}
-  - {key: fill_down_speed, label: 충진 하강 속도,       addr: D2002, type: dword, scale: 1,  unit: raw}
-  - {key: rise1_pos,       label: 1차 상승 위치,        addr: D2004, type: dword, scale: 1,  unit: raw}
-  - {key: rise1_speed,     label: 1차 상승 속도,        addr: D2006, type: dword, scale: 1,  unit: raw, dir: to_plc, assumed_scale: true}
-  - {key: rise2_pos,       label: 2차 상승 위치,        addr: D2008, type: dword, scale: 1,  unit: raw}
-  - {key: rise2_speed,     label: 2차 상승 속도,        addr: D2010, type: dword, scale: 1,  unit: raw, dir: to_plc, assumed_scale: true}
-  - {key: rise3_speed,     label: 3차 상승 속도,        addr: D2012, type: dword, scale: 1,  unit: raw, dir: to_plc, assumed_scale: true}
-  # 용기 가이드: 업체 맵에 있음 (배율만 가정)
-  - {key: container_od,    label: 용기 직경(가이드 높이), addr: D2100, type: dword, scale: 10, unit: mm, dir: to_plc,   assumed_scale: true}
-  - {key: guide_pos,       label: 용기 가이드 현재 위치, addr: D2110, type: dword, scale: 10, unit: mm, dir: from_plc, assumed_scale: true}
-  # 아래는 업체에 요청한 항목의 자리만 잡아 둔 것 (주소 자체가 가정)
-  - {key: model_no,        label: 현재 제품 No.(1~100),   addr: D2120, type: word,  scale: 1,  unit: "",  dir: from_plc, assumed: true}
-  - {key: guide_auto,      label: 용기 사이즈 자동선택(1=자동), addr: D2130, type: word, scale: 1, unit: "", dir: from_plc, assumed: true}
-  - {key: nozzle_wait_pos,    label: 노즐 대기위치,       addr: D2200, type: dword, scale: 10, unit: mm, dir: to_plc, assumed: true}
-  - {key: nozzle_wait_speed,  label: 노즐 대기위치 속도,  addr: D2202, type: dword, scale: 1,  unit: raw, dir: to_plc, assumed: true}
-  - {key: nozzle_start_pos,   label: 노즐 충진 시작위치,  addr: D2204, type: dword, scale: 10, unit: mm, dir: to_plc, assumed: true}
-  - {key: nozzle_start_speed, label: 노즐 충진 시작위치 속도, addr: D2206, type: dword, scale: 1, unit: raw, dir: to_plc, assumed: true}
-  - {key: nozzle_end_pos,     label: 노즐 충진 완료위치,  addr: D2208, type: dword, scale: 10, unit: mm, dir: to_plc, assumed: true}
-  - {key: nozzle_end_speed,   label: 노즐 충진 완료위치 속도, addr: D2210, type: dword, scale: 1, unit: raw, dir: to_plc, assumed: true}
-  - {key: nozzle_cur_pos,     label: 노즐 서보 현재위치,  addr: D2220, type: dword, scale: 10, unit: mm, dir: from_plc, assumed: true}
+  - {key: rise1_speed,  label: 1차 상승 속도,          addr: D2006, type: dword, scale: 10, unit: "", dir: to_plc, hold: true}
+  - {key: container_od, label: 용기 직경(가이드 높이), addr: D2050, type: dword, scale: 10, unit: mm, dir: to_plc, hold: true}
+  - {key: guide_pos,    label: 용기 가이드 현재 위치,  addr: D120,  type: dword, scale: 10, unit: mm, dir: from_plc}
+  - {key: guide_auto,   label: 용기 사이즈 자동선택,   addr: D2130, type: word,  scale: 1,  unit: "", dir: from_plc, assumed: true}
+  # … 나머지는 config/plc_map.yaml
 ```
 
-- `scale: 10`은 "레지스터 값 = mm × 10" (0.1 mm 단위)이다. 충진기 화면이 `123.4`처럼 소수 1자리로 보여 주는 데서 짐작한 가정이다
-- 비전 프로그램은 실제 PLC(`plc.mode: real`)에 연결됐을 때 `assumed` 항목과 `assumed_scale` 항목 모두에 쓰지 않는다 (2026-12-10 결정). 배율이 틀린 채로 D2100에 쓰면 가이드가 엉뚱한 위치로 움직이기 때문이다. 그래서 지금은 실제 PLC에 아무것도 쓰지 않는다. 업체 답(A2·A3)을 받아 맵을 고치고 `assumed_scale`을 지우면 D2100을 쓴다. 실제 PLC에서 `assumed` 항목은 읽지도 않는다
-- `dir`이 없는 항목(D2000~D2012, 피스톤)은 읽기만 한다. 비전 쪽 쓰기 대상이 확정되면 바꾼다
-- 노즐·제품 No.·자동선택 항목의 주소(D2120~D2220)는 자리만 잡아 둔 임의 값이다. 업체 답(`docs/충진기_업체_확인목록.md`)을 받으면 바꾼다
+- **2026-12-28 충진기 화면 값과 PLC 메모리를 맞춰 주소를 고쳤다.** 업체 맵의 D2100·D2110은 PLC가 쓰지 않고, 실제로는 D2050(용기 직경)·D120(가이드 현재위치)·D460(가이드 목표)이다. 노즐 주소(D2020~D2030, D110)도 찾았다. 업체 맵과 비교한 표는 `docs/PLC_주소_매칭.csv`
+- `scale: 10`은 "레지스터 값 = 화면 값 × 10"이다. 위치와 속도가 모두 같다 (화면으로 확인). 가이드 목표 D460만 × 10000
+- `hold: true`(쓰기 보류)는 주소·배율은 맞지만 업체의 쓰기 허락 전인 항목이다. 실제 PLC(`plc.mode: real`)에는 쓰지 않고 읽기만 한다. 설정 `plc.allow_write`에 key를 적은 항목만 쓴다 (기본 없음, 운영 PC는 용기 직경 `container_od`만)
+- `assumed: true`는 주소를 못 찾은 항목이다 (제품 No. D2120, 자동선택 D2130). 실제 PLC에서는 읽지도 쓰지도 않는다
+- `dir`이 없는 항목(피스톤 위치 등)은 읽기만 한다
 - 측정 요청·완료 같은 신호 주소는 업체 답을 받은 뒤 추가한다
 
 ## 4. 동작
@@ -75,10 +49,10 @@ items:
 - 레지스터 영역은 맵에 있는 주소만 연다. 맵에 없는 주소를 읽거나 쓰면 예외 응답 02(Illegal Data Address)를 돌려준다. 주소를 잘못 계산한 버그를 잡기 위해서다. `strict: false`로 끌 수 있다
 
 **가이드 이동**
-- 자동선택(`guide_auto` = 1, 시뮬레이터 초기값 1)일 때만 움직인다. 0이면 D2100이 바뀌어도 그대로다
-- D2100 두 워드가 FC16 한 번으로 써지면, 그 값을 목표로 D2110이 일정 속도(기본 20 mm/s)로 움직인다. 50 ms마다 갱신
+- 자동선택(`guide_auto` = 1, 시뮬레이터 초기값 1)일 때만 움직인다. 0이면 D2050이 바뀌어도 목표와 위치가 그대로다
+- D2050 두 워드가 FC16 한 번으로 써지면, 가이드 목표 D460이 그 값이 되고 D120이 일정 속도(기본 20 mm/s)로 움직인다. 50 ms마다 갱신
 - 목표가 범위(기본 10.0~110.0 mm) 밖이면 움직이지 않고 기록에 "범위 밖"을 남긴다
-- "가이드 멈춤" 오류를 켜면 D2110이 움직이지 않는다 (비전 쪽 시간 초과 처리 시험용)
+- "가이드 멈춤" 오류를 켜면 목표 D460만 바뀌고 D120은 움직이지 않는다. 실제 충진기도 값을 받고 12초 동안 목표만 바뀌었다 (2026-12-28)
 
 **실제 PLC 흉내**
 - **FC06(단일 레지스터 쓰기)은 예외 응답으로 거부한다.** LS XBL-EMTA 매뉴얼의 서버 기능 코드 표에 FC06이 없기 때문이다. 예외 코드는 01(Illegal Function)을 쓰고, pymodbus에서 01을 내기 어려우면 02로 한다
@@ -96,7 +70,7 @@ items:
 | 응답 지연 | 모든 응답을 지정한 ms만큼 늦춘다 | 시간 제한 설정 |
 | 무응답 | 지정한 시간 동안 요청을 받기만 하고 답하지 않는다 | 시간 초과 처리 |
 | 쓰기 거부 | 지정한 주소 쓰기에 예외 04(Server Device Failure) | 전송 실패 표시 |
-| 가이드 멈춤 | D2110이 움직이지 않음 | 가이드 도달 시간 초과 |
+| 가이드 멈춤 | D120이 움직이지 않음 (목표 D460은 바뀜) | 가이드 도달 시간 초과 |
 
 ## 6. 창 (PC 모니터에서 마우스로 쓰는 개발 도구)
 
@@ -128,14 +102,14 @@ python -m roottech.plc_sim --port 5021 --map config/plc_map.yaml --initial confi
 
 | 테스트 | 기대 결과 |
 |---|---|
-| D2100에 52.3 mm 쓰기 | 레지스터 2100·2101에 523이 들어가고, 다시 읽으면 52.3 |
-| 쓰기 후 가이드 이동 | D2110이 52.3 mm에 도달 |
-| 자동선택 꺼짐 | D2100을 써도 가이드가 움직이지 않고, 비전 화면이 "자동선택 아님"을 알림 |
+| 용기 직경(D2050)에 52.3 mm 쓰기 | 레지스터 2050·2051에 523이 들어가고, 다시 읽으면 52.3 |
+| 쓰기 후 가이드 이동 | D120이 52.3 mm에 도달 |
+| 자동선택 꺼짐 | D2050을 써도 가이드가 움직이지 않고, 비전 화면이 "자동선택 아님"을 알림 |
 | FC06을 쓰지 않음 | 시뮬레이터 기록에 FC06 요청이 없음 |
 | DOUBLE WORD 한 번에 쓰기 | 한 워드만 쓴 경고가 없음 |
 | 연결 끊기 후 | 비전 쪽이 재연결하고 상태를 "연결"로 되돌림 |
 | 무응답 | 시간 초과 오류를 화면에 알리고 멈추지 않음 |
-| 가정 항목 | 실제 PLC 모드에서는 assumed 항목(노즐 값 등) 쓰기를 거부 |
+| 가정 항목 | 실제 PLC 모드에서는 hold 항목(노즐·속도 등) 쓰기와 assumed 항목 읽기·쓰기를 거부. `plc.allow_write`에 적은 hold 항목만 씀 |
 
 ## 8. 구현 메모
 
@@ -150,7 +124,7 @@ python -m roottech.plc_sim --port 5021 --map config/plc_map.yaml --initial confi
 
 | 항목 | 시뮬레이터 가정 |
 |---|---|
-| D주소 → 레지스터 번호 | D2100 → 2100 (`d_offset: 0`) |
+| D주소 → 레지스터 번호 | D2050 → 2050 (`d_offset: 0`) |
 | 워드 순서 | 하위 워드가 앞 주소 |
 | 배율·부호 | mm × 10, 부호 있음 |
 | 국번 | 1 |

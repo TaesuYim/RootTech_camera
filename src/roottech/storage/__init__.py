@@ -125,11 +125,11 @@ class HistoryRow:
     pin: str
     pin_dev: float | None
     sent: str = "안 함"             # "안 함" | "성공" | "실패: ..."
-    sent_value: float | None = None  # 가이드 지름 전송값 (D2100)
+    sent_value: float | None = None  # 가이드 지름 전송값 (D2050. 2026-12-28 12:21까지는 D2100)
     sent_time: str = ""
     image: str = ""
     fill_speeds: str = ""            # 충진 속도 1·2·3차 임시 계산값 "200/100/50" (2026-12-14)
-    sent_items: str = ""             # 써서 확인한 주소 "D2100 D2006 D2010 D2012"
+    sent_items: str = ""             # 써서 확인한 주소 "D2050 D2006 D2010 D2012"
 
     def to_csv(self) -> dict:
         f = lambda v: "" if v is None else f"{v:.2f}"

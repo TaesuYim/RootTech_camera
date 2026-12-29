@@ -1,6 +1,7 @@
 """PLC 시뮬레이터와 비전 쪽 PLC 클라이언트 (docs/PLC_시뮬레이터_사양.md 7장)."""
 
 import time
+from dataclasses import replace
 
 import pytest
 from pymodbus.client import ModbusTcpClient
@@ -26,11 +27,11 @@ def client(plc_sim, plc_map):
     c.close()
 
 
-def test_write_d2100(client, plc_sim):
+def test_write_container_od(client, plc_sim):
     _, _, sim = plc_sim
     back = client.write("container_od", 52.3)
     assert back == pytest.approx(52.3)
-    assert sim.get_register(2100) == 523 and sim.get_register(2101) == 0
+    assert sim.get_register(2050) == 523 and sim.get_register(2051) == 0
     assert client.read("container_od") == pytest.approx(52.3)
 
 
@@ -45,6 +46,7 @@ def test_guide_auto_off(client, plc_sim):
     sim.set("guide_auto", 0)
     client.write("container_od", 70.0)
     time.sleep(0.3)
+    assert client.read("guide_target") == pytest.approx(50.0)
     assert client.read("guide_pos") == pytest.approx(50.0)
     assert client.read("guide_auto") == 0
 
@@ -69,17 +71,17 @@ def test_fc06_rejected(plc_sim):
     host, port, sim = plc_sim
     raw = ModbusTcpClient(host, port=port, timeout=0.5, retries=0)
     assert raw.connect()
-    rr = raw.write_register(2100, 1)
+    rr = raw.write_register(2050, 1)
     assert rr.isError() and rr.exception_code == 1
     raw.close()
-    assert sim.get_register(2100) != 1
+    assert sim.get_register(2050) != 1
 
 
 def test_half_dword_warns(plc_sim):
     host, port, sim = plc_sim
     raw = ModbusTcpClient(host, port=port, timeout=0.5, retries=0)
     assert raw.connect()
-    assert not raw.write_registers(2100, [5]).isError()
+    assert not raw.write_registers(2050, [5]).isError()
     raw.close()
     assert any("한 워드만" in w for w in sim.warnings)
 
@@ -88,7 +90,7 @@ def test_unmapped_address(plc_sim):
     host, port, _ = plc_sim
     raw = ModbusTcpClient(host, port=port, timeout=0.5, retries=0)
     assert raw.connect()
-    rr = raw.read_holding_registers(2050, count=2)
+    rr = raw.read_holding_registers(2100, count=2)      # 업체 맵의 옛 주소
     assert rr.isError() and rr.exception_code == 2
     raw.close()
 
@@ -97,7 +99,7 @@ def test_input_registers_same(plc_sim):
     host, port, _ = plc_sim
     raw = ModbusTcpClient(host, port=port, timeout=0.5, retries=0)
     assert raw.connect()
-    assert raw.read_input_registers(2110, count=2).registers == raw.read_holding_registers(2110, count=2).registers
+    assert raw.read_input_registers(120, count=2).registers == raw.read_holding_registers(120, count=2).registers == [500, 0]
     raw.close()
 
 
@@ -158,21 +160,36 @@ def test_guide_stuck(client, plc_sim):
     sim.set_guide_stuck(True)
     client.write("container_od", 70.0)
     time.sleep(0.3)
+    assert client.read("guide_target") == pytest.approx(70.0)      # 목표만 바뀜
     assert client.read("guide_pos") == pytest.approx(50.0)
 
 
-def test_real_mode_refuses_assumed(plc_sim, plc_map):
+def test_real_mode_refuses_hold_and_assumed(plc_sim, plc_map):
+    """실제 PLC 모드: hold 항목은 읽기만 하고, 주소가 가정인 항목은 읽지도 않는다."""
     host, port, sim = plc_sim
     c = PlcClient(plc_map, host, port, mode="real", timeout_s=0.5)
     assert c.connect()
-    # D2100은 배율이 가정이라 실제 PLC 모드에서 쓰지 않는다 (2026-12-10 결정)
-    with pytest.raises(PlcWriteRefused):
-        c.write("container_od", 52.3)
-    with pytest.raises(PlcWriteRefused):
-        c.write("nozzle_start_pos", 10.0)
-    assert c.read("model_no") is None          # 가정 주소는 읽지도 않는다
-    assert c.read("guide_pos") == pytest.approx(50.0)
+    for key in ("container_od", "rise1_speed", "nozzle_start_pos"):
+        with pytest.raises(PlcWriteRefused, match="업체 확인 전"):
+            c.write(key, 10.0)
+    assert c.read("model_no") is None
+    assert c.read("guide_pos") == pytest.approx(50.0) and c.read("nozzle_start_pos") == pytest.approx(150.0)
     assert sim.requests(fc=16) == []
+    c.close()
+
+
+def test_real_mode_allow_write(plc_sim, plc_map):
+    """allow_write에 적은 hold 항목만 쓴다. 주소가 가정인 항목은 적어도 막는다."""
+    host, port, sim = plc_sim
+    c = PlcClient(plc_map, host, port, mode="real", timeout_s=0.5, allow_write=["container_od", "guide_auto"])
+    assert c.connect()
+    assert c.write("container_od", 52.3) == pytest.approx(52.3)
+    for key in ("rise1_speed", "rise2_speed", "rise3_speed", "nozzle_start_pos", "guide_auto"):
+        with pytest.raises(PlcWriteRefused):
+            c.write(key, 1.0)
+    guess = replace(plc_map["container_od"], assumed=True)
+    assert "가정값" in c.write_block_reason(guess)
+    assert len(sim.requests(fc=16)) == 1
     c.close()
 
 

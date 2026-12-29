@@ -30,22 +30,23 @@ class Conversion:
 class Item:
     key: str
     label: str
-    addr: str            # "D2100"
-    d: int               # 2100
+    addr: str            # "D2050"
+    d: int               # 2050
     type: str            # "word" | "dword"
     scale: float         # 레지스터 값 = 변환값 × scale
     unit: str
     dir: str | None      # "to_plc" | "from_plc" | None(읽기만)
     assumed: bool        # 주소 자체가 가정
-    assumed_scale: bool  # 배율·형식이 가정
+    hold: bool           # 실제 PLC 쓰기 보류 (업체 허락 전). 설정 plc.allow_write로 푼다
 
     @property
     def nregs(self) -> int:
         return 2 if self.type == "dword" else 1
 
     @property
-    def any_assumed(self) -> bool:
-        return self.assumed or self.assumed_scale
+    def restricted(self) -> bool:
+        """실제 PLC에 기본으로 쓰지 않는 항목."""
+        return self.assumed or self.hold
 
     @property
     def decimals(self) -> int:
@@ -153,7 +154,7 @@ class PlcMap:
 def parse_addr(addr: str) -> int:
     m = _ADDR_RE.match(str(addr).strip())
     if not m:
-        raise PlcMapError(f"D주소 형식이 아닙니다: {addr} (예: D2100)")
+        raise PlcMapError(f"D주소 형식이 아닙니다: {addr} (예: D2050)")
     return int(m.group(1))
 
 
@@ -192,6 +193,6 @@ def load_plc_map(path: str | Path) -> PlcMap:
             unit=str(raw.get("unit", "") or ""),
             dir=d,
             assumed=bool(raw.get("assumed", False)),
-            assumed_scale=bool(raw.get("assumed_scale", False)),
+            hold=bool(raw.get("hold", False)),
         ))
     return PlcMap(conv, items)

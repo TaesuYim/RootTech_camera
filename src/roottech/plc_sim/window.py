@@ -96,14 +96,14 @@ class SimWindow(QWidget):
         items = list(sim.map.items.values())
         self.keys = [it.key for it in items]
         self.table = QTableWidget(len(items), 6)
-        self.table.setHorizontalHeaderLabels(["이름", "D주소", "레지스터", "원시값(워드)", "변환값", "가정"])
+        self.table.setHorizontalHeaderLabels(["이름", "D주소", "레지스터", "원시값(워드)", "변환값", "상태"])
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setSectionResizeMode(COL_LABEL, QHeaderView.Stretch)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
         for row, it in enumerate(items):
             regs = sim.map.registers_of(it)
-            assumed = "주소 가정" if it.assumed else ("배율 가정" if it.assumed_scale else "")
+            assumed = "주소 가정" if it.assumed else ("쓰기 보류" if it.hold else "")
             direction = {"to_plc": " ← 비전", "from_plc": " → 비전"}.get(it.dir or "", "")
             cells = [it.label + direction, it.addr, f"{regs[0]}" + (f"~{regs[-1]}" if len(regs) > 1 else ""),
                      "", "", assumed]
@@ -111,7 +111,7 @@ class SimWindow(QWidget):
                 c = QTableWidgetItem(text)
                 if col not in (COL_RAW, COL_VALUE):
                     c.setFlags(c.flags() & ~Qt.ItemIsEditable)
-                if it.any_assumed:
+                if it.restricted:
                     c.setForeground(QColor("#888"))
                 self.table.setItem(row, col, c)
         self.table.itemChanged.connect(self._on_edit)

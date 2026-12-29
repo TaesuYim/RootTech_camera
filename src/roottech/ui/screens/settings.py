@@ -186,7 +186,7 @@ class SettingsScreen(QWidget):
         def before(vals):
             if vals.get("mode") == "real" and self.ctx.config["plc"]["mode"] != "real":
                 return W.confirm(self, "실제 충진기 PLC",
-                                 "실제 충진기 PLC에 연결합니다.\n\n주소 맵에서 배율·주소가 가정인 항목(지금 D2100 포함)은 "
+                                 "실제 충진기 PLC에 연결합니다.\n\n주소 맵에서 쓰기 보류(hold)·주소 가정인 항목은 "
                                  "업체 확인 전까지 쓰지 않습니다.", ok_text="연결")
             return True
 

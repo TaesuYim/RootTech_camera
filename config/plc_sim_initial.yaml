@@ -1,13 +1,21 @@
 # PLC 시뮬레이터 시작값 (맵 항목 key: 변환값). 없는 항목은 0
 guide_pos: 50.0
+guide_target: 50.0
 guide_auto: 1
 model_no: 1
 container_od: 50.0
-# 피스톤: 실제 충진기 PLC에서 읽은 값 (2026-12-14)
-fill_down_pos: 1500
-fill_down_speed: 300
-rise1_pos: 1000
-rise1_speed: 200
-rise2_pos: 500
-rise2_speed: 100
-rise3_speed: 50
+# 피스톤·노즐: 실제 충진기 화면과 PLC에서 읽은 값 (2026-12-28, 제품 No. 1)
+fill_down_pos: 79.6
+fill_down_speed: 30.0
+rise1_pos: 70.0
+rise1_speed: 20.0
+rise2_pos: 50.0
+rise2_speed: 10.0
+rise3_speed: 5.0
+nozzle_wait_pos: 10.0
+nozzle_wait_speed: 30.0
+nozzle_end_pos: 30.0
+nozzle_end_speed: 10.0
+nozzle_start_pos: 150.0
+nozzle_start_speed: 30.0
+nozzle_cur_pos: 10.0

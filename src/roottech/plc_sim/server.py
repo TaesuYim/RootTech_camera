@@ -396,18 +396,26 @@ class PlcSimulator:
         return struct.pack(">BHH", fc, start, count)
 
     def _on_container_od(self) -> None:
-        """D2100 두 워드가 한 번에 써졌을 때: 자동선택이면 가이드가 그 값으로 움직인다."""
-        target = self.map.decode(self.map["container_od"], [self._regs[r] for r in self.map.registers_of(self.map["container_od"])])
+        """용기 직경(D2050) 두 워드가 한 번에 써졌을 때: 자동선택이면 가이드 목표(D460)가 바뀌고 가이드가 움직인다.
+
+        실제 충진기는 목표만 바로 바뀌고, 가이드는 바로 움직이지 않았다 (2026-12-28, 12초 관찰).
+        그 상황은 set_guide_stuck으로 흉내 낸다."""
+        od = self.map["container_od"]
+        target = self.map.decode(od, [self._regs[r] for r in self.map.registers_of(od)])
         auto = True
         if "guide_auto" in self.map.items:
             auto = self.map.decode(self.map["guide_auto"], [self._regs[r] for r in self.map.registers_of(self.map["guide_auto"])]) == 1
         if not auto:
-            self._add_warning(f"D2100={target:g} 받음. 자동선택이 아니라 가이드는 움직이지 않음")
+            self._add_warning(f"{od.addr}={target:g} 받음. 자동선택이 아니라 가이드는 움직이지 않음")
             return
         lo, hi = self.guide_range
         if not lo <= target <= hi:
-            self._add_warning(f"D2100={target:g} 범위 밖({lo:g}~{hi:g}). 가이드는 움직이지 않음")
+            self._add_warning(f"{od.addr}={target:g} 범위 밖({lo:g}~{hi:g}). 가이드는 움직이지 않음")
             return
+        if "guide_target" in self.map.items:
+            it = self.map["guide_target"]
+            for r, w in zip(self.map.registers_of(it), self.map.encode(it, target)):
+                self._regs[r] = w
         self._guide_target = target
 
     async def _tick(self) -> None:

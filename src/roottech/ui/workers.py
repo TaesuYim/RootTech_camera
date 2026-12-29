@@ -282,7 +282,7 @@ class PlcWorker(QObject):
     req_test = Signal()
     req_shutdown = Signal()
 
-    POLL_KEYS = ("guide_pos", "guide_auto", "model_no", "rise1_speed", "rise2_speed", "rise3_speed")
+    POLL_KEYS = ("guide_pos", "guide_target", "guide_auto", "model_no", "rise1_speed", "rise2_speed", "rise3_speed")
 
     def __init__(self, plc_cfg: dict, map_path):
         super().__init__()
@@ -318,7 +318,8 @@ class PlcWorker(QObject):
         try:
             plc_map = load_plc_map(self.map_path)
             self.client = PlcClient(plc_map, str(self.cfg.get("host")), int(self.cfg.get("port", 502)),
-                                    mode=str(self.cfg.get("mode", "sim")), timeout_s=float(self.cfg.get("timeout_s", 1.0)))
+                                    mode=str(self.cfg.get("mode", "sim")), timeout_s=float(self.cfg.get("timeout_s", 1.0)),
+                                    allow_write=self.cfg.get("allow_write") or ())
         except Exception as e:
             self.client = None
             self.state.emit(DevState("bad", "설정 오류", f"주소 맵·PLC 설정 오류: {e}"))
